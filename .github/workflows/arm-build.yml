@@ -1,16 +1,93 @@
 name: ARM32 UWP build check
+
 on:
   push:
     branches: [codex/yanshuai-arm-build-check-20261127]
+
 permissions:
   contents: read
+
 jobs:
   arm:
     runs-on: windows-2022
-    timeout-minutes: 22
+    timeout-minutes: 40
+    env:
+      ALTERGATE_TAG: v0.1.0.1-20261101
+      ALTERGATE_APPX: PythonTerminal_0.1.0.1_ARM.appx
+      ALTERGATE_SUMS: Project-AlterGate-v0.1.0.1-20261101-SHA256SUMS.txt
+
     steps:
       - uses: actions/checkout@v4
-      - name: Locate toolchain and build unsigned ARM32 package
+
+      - name: Fetch and verify AlterGate Python runtime
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+
+          $base = "https://github.com/MoonlightLabCN/Project-AlterGate/releases/download/$env:ALTERGATE_TAG"
+          $work = Join-Path $env:RUNNER_TEMP 'altgate'
+          $runtime = Join-Path $work 'runtime'
+          Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force $work | Out-Null
+
+          $appx = Join-Path $work $env:ALTERGATE_APPX
+          $sums = Join-Path $work $env:ALTERGATE_SUMS
+          & curl.exe --fail --location --silent --show-error --retry 3 --retry-delay 2 --connect-timeout 20 --max-time 300 -o $appx "$base/$env:ALTERGATE_APPX"
+          if ($LASTEXITCODE -ne 0) { throw "Download failed: $env:ALTERGATE_APPX" }
+          & curl.exe --fail --location --silent --show-error --retry 3 --retry-delay 2 --connect-timeout 20 --max-time 300 -o $sums "$base/$env:ALTERGATE_SUMS"
+          if ($LASTEXITCODE -ne 0) { throw "Download failed: $env:ALTERGATE_SUMS" }
+
+          $match = Get-Content -LiteralPath $sums |
+            Where-Object { $_ -match ([regex]::Escape($env:ALTERGATE_APPX) + '$') } |
+            Select-Object -First 1
+          if (!$match) { throw "No SHA256 entry for $env:ALTERGATE_APPX" }
+          $expected = ($match.Trim() -split '\s+')[0].ToLowerInvariant()
+          $actual = (Get-FileHash -LiteralPath $appx -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -ne $expected) {
+            throw "SHA256 mismatch for $env:ALTERGATE_APPX`: expected $expected, got $actual"
+          }
+          Write-Host "SHA256 verified: $actual"
+
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          [System.IO.Compression.ZipFile]::ExtractToDirectory($appx, $runtime)
+
+          function Get-PeMachine([string]$Path) {
+            $fs = [System.IO.File]::OpenRead($Path)
+            try {
+              $br = [System.IO.BinaryReader]::new($fs)
+              $fs.Position = 0x3C
+              $peOffset = $br.ReadInt32()
+              $fs.Position = $peOffset + 4
+              return $br.ReadUInt16()
+            } finally {
+              $fs.Dispose()
+            }
+          }
+
+          foreach ($name in @('python-uwp.dll', 'z.dll')) {
+            $file = Join-Path $runtime $name
+            if (!(Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing $name in AlterGate appx" }
+            $machine = Get-PeMachine $file
+            if ($machine -ne 0x01C4) {
+              throw ("$name is not ARM32 (PE Machine=0x{0:X4})" -f $machine)
+            }
+            Write-Host ("$name present, PE Machine=0x{0:X4}, size=$((Get-Item -LiteralPath $file).Length)" -f $machine)
+          }
+
+          $lib = Join-Path $runtime 'Lib'
+          if (!(Test-Path -LiteralPath $lib -PathType Container)) { throw 'Missing Lib directory in AlterGate appx' }
+          foreach ($probe in @('os.py', 'encodings\__init__.py', 'importlib\__init__.py')) {
+            if (!(Test-Path -LiteralPath (Join-Path $lib $probe) -PathType Leaf)) {
+              throw "Incomplete Lib directory: missing $probe"
+            }
+          }
+          $libFiles = @(Get-ChildItem -LiteralPath $lib -Recurse -File)
+          Write-Host "Lib files: $($libFiles.Count), bytes: $(($libFiles | Measure-Object Length -Sum).Sum)"
+          if ($libFiles.Count -lt 1000) { throw "Lib looks incomplete: only $($libFiles.Count) files" }
+
+          Add-Content -LiteralPath $env:GITHUB_ENV -Value "PYUWP_RUNTIME_DIR=$runtime"
+
+      - name: Locate toolchain and build unsigned ARM32 package with Python runtime
         shell: pwsh
         run: |
           $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
@@ -18,10 +95,87 @@ jobs:
           if (!$msbuild) { throw 'MSBuild is unavailable on this runner.' }
           $mobileSdk = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\Extension SDKs\WindowsMobile\10.0.19041.0\SDKManifest.xml'
           Write-Host "Windows Mobile SDK manifest present: $(Test-Path $mobileSdk)"
-          & $msbuild src/Yanshuai.Messages/Yanshuai.Messages.csproj /restore /t:Build /v:minimal /p:Configuration=Release /p:Platform=ARM /p:AppxBundle=Never /p:AppxPackageSigningEnabled=false
+          Write-Host "PyUwp runtime: $env:PYUWP_RUNTIME_DIR"
+          & $msbuild src/Yanshuai.Messages/Yanshuai.Messages.csproj /restore /t:Build /v:minimal /p:Configuration=Release /p:Platform=ARM /p:AppxBundle=Never /p:AppxPackageSigningEnabled=false "/p:PyUwpRuntimeDir=$env:PYUWP_RUNTIME_DIR"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Verify ARM32 package contents
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+
+          $appxFiles = @(
+            Get-ChildItem -Path src/Yanshuai.Messages/AppPackages -Recurse -Filter *.appx |
+              Where-Object { $_.FullName -notmatch '[\\/]Dependencies[\\/]' }
+          )
+          if ($appxFiles.Count -eq 0) { throw 'No main .appx produced.' }
+          if ($appxFiles.Count -ne 1) {
+            throw "Expected exactly one main .appx, found $($appxFiles.Count): $($appxFiles.FullName -join ', ')"
+          }
+          $appx = $appxFiles[0]
+          Write-Host "Package: $($appx.FullName)"
+          Write-Host "Package size: $($appx.Length)"
+
+          $check = Join-Path $env:RUNNER_TEMP 'pkgcheck'
+          Remove-Item -Recurse -Force $check -ErrorAction SilentlyContinue
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          [System.IO.Compression.ZipFile]::ExtractToDirectory($appx.FullName, $check)
+
+          [xml]$manifest = Get-Content -LiteralPath (Join-Path $check 'AppxManifest.xml') -Raw
+          $arch = [string]$manifest.Package.Identity.ProcessorArchitecture
+          Write-Host "AppxManifest ProcessorArchitecture: $arch"
+          Write-Host "AppxManifest Identity: $($manifest.Package.Identity.Name) $($manifest.Package.Identity.Version)"
+          if ($arch -ne 'arm') { throw "ProcessorArchitecture is '$arch', expected 'arm'." }
+
+          function Get-PeMachine([string]$Path) {
+            $fs = [System.IO.File]::OpenRead($Path)
+            try {
+              $br = [System.IO.BinaryReader]::new($fs)
+              $fs.Position = 0x3C
+              $peOffset = $br.ReadInt32()
+              $fs.Position = $peOffset + 4
+              return $br.ReadUInt16()
+            } finally {
+              $fs.Dispose()
+            }
+          }
+
+          foreach ($name in @('python-uwp.dll', 'z.dll')) {
+            $file = Join-Path $check $name
+            if (!(Test-Path -LiteralPath $file -PathType Leaf)) { throw "Package is missing $name at the appx root." }
+            $machine = Get-PeMachine $file
+            if ($machine -ne 0x01C4) {
+              throw ("Packaged $name is not ARM32 (PE Machine=0x{0:X4})" -f $machine)
+            }
+            Write-Host ("Packaged $name PE Machine=0x{0:X4}, size=$((Get-Item -LiteralPath $file).Length)" -f $machine)
+          }
+
+          $lib = Join-Path $check 'Lib'
+          if (!(Test-Path -LiteralPath $lib -PathType Container)) { throw 'Package is missing the Lib directory at the appx root.' }
+          foreach ($probe in @('os.py', 'encodings\__init__.py', 'importlib\__init__.py')) {
+            if (!(Test-Path -LiteralPath (Join-Path $lib $probe) -PathType Leaf)) {
+              throw "Packaged Lib is incomplete: missing $probe"
+            }
+          }
+          $libFiles = @(Get-ChildItem -LiteralPath $lib -Recurse -File)
+          $libBytes = ($libFiles | Measure-Object Length -Sum).Sum
+          Write-Host "Packaged Lib files: $($libFiles.Count), bytes: $libBytes"
+          if ($libFiles.Count -lt 1000) { throw "Packaged Lib looks incomplete: only $($libFiles.Count) files." }
+
+          @(
+            "### ARM32 package verification",
+            "",
+            "| Check | Result |",
+            "| --- | --- |",
+            "| AppxManifest ProcessorArchitecture | ``$arch`` |",
+            "| python-uwp.dll (root, ARM32) | present |",
+            "| z.dll (root, ARM32) | present |",
+            "| Lib (root) | $($libFiles.Count) files, $libBytes bytes |",
+            "| Package size | $($appx.Length) bytes |"
+          ) | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
+
       - uses: actions/upload-artifact@v4
         with:
-          name: yanshuai-arm32-unsigned
+          name: yanshuai-arm32-unsigned-python
           path: src/Yanshuai.Messages/AppPackages/**/*.appx
           if-no-files-found: error
