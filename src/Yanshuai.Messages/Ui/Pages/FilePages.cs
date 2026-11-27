@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Windows.Storage;
@@ -88,13 +89,76 @@ namespace Yanshuai.Messages.Ui.Pages
 
     public sealed class FilePreviewPage : DetailPage
     {
+        internal static async Task<List<Attachment>> PrepareAttachmentsAsync(
+            Yanshuai.Messages.Platform.AppServices services, Profile profile, StorageFile file,
+            int availableSlots, System.Threading.CancellationToken ct)
+        {
+            var attachments = new List<Attachment>();
+            string directory = WorkspaceLayout.AttachmentsDir(profile.Slug);
+            string extension = WorkspaceLayout.Extension(file.Name);
+            var bytes = await FilesPage.ReadBytes(file, 32 * 1024 * 1024);
+            if (IsImage(extension))
+            {
+                var compressed = await Yanshuai.Messages.Platform.ImagePreparation.CompressAsync(bytes, 1536);
+                string path = directory + "/" + Guid.NewGuid().ToString("N") + ".jpg";
+                await services.Files.WriteBytesAsync(path, compressed);
+                attachments.Add(new Attachment { Name = file.Name, Path = path, Kind = "image",
+                    MimeType = "image/jpeg", SizeBytes = compressed.Length });
+                return attachments;
+            }
+
+            string stagingPath = directory + "/" + Guid.NewGuid().ToString("N") + extension;
+            await services.Files.WriteBytesAsync(stagingPath, bytes);
+            try
+            {
+                var extractor = new DocumentExtractor(services.Files, new Yanshuai.Messages.Platform.UwpPdfRenderer(services.Files));
+                var document = await extractor.ExtractAsync(stagingPath, file.Name, services.Workspace.Settings.AttachmentMaxPages, ct);
+                if (!document.Ok || (document.Text.Length == 0 && document.Images.Count == 0))
+                    throw new InvalidOperationException(document.Warnings.FirstOrDefault() ?? "此文件没有可发送的内容。");
+                if ((document.Text.Length > 0 ? 1 : 0) + document.Images.Count > availableSlots)
+                    throw new InvalidOperationException("附件数量达到上限，请减少 PDF 页数或移除已有附件。");
+
+                if (document.Text.Length > 0)
+                {
+                    string path = directory + "/" + Guid.NewGuid().ToString("N") + ".txt";
+                    await services.Files.WriteTextAsync(path, document.Text);
+                    attachments.Add(new Attachment { Name = file.Name, Path = path, Kind = "text",
+                        SizeBytes = System.Text.Encoding.UTF8.GetByteCount(document.Text) });
+                }
+                foreach (var page in document.Images)
+                {
+                    var image = Convert.FromBase64String(page.Base64);
+                    string path = directory + "/" + Guid.NewGuid().ToString("N") + ".jpg";
+                    await services.Files.WriteBytesAsync(path, image);
+                    attachments.Add(new Attachment { Name = file.Name + " · " + page.PageNumber, Path = path,
+                        Kind = "image", MimeType = page.MimeType, SizeBytes = image.Length });
+                }
+                return attachments;
+            }
+            catch
+            {
+                foreach (var attachment in attachments)
+                    try { await services.Files.DeleteAsync(attachment.Path); } catch (Exception) { }
+                throw;
+            }
+            finally
+            {
+                try { await services.Files.DeleteAsync(stagingPath); } catch (Exception) { }
+            }
+        }
+
+        private static bool IsImage(string extension)
+        {
+            return new[] { ".png", ".jpg", ".jpeg", ".gif", ".bmp" }.Contains(extension);
+        }
+
         protected override async Task BuildAsync()
         {
             string path = Context.Item as string;
             if (string.IsNullOrWhiteSpace(path)) throw new InvalidOperationException("文件路径缺失。");
             string name = WorkspaceLayout.FileName(path), extension = WorkspaceLayout.Extension(path);
             Title(name, "文件预览");
-            bool image = new[] { ".png", ".jpg", ".jpeg", ".gif", ".bmp" }.Contains(extension);
+            bool image = IsImage(extension);
             DocumentResult document = null;
             if (image) Body.Children.Add(new WorkspaceImage { SourcePath = path, MaxHeight = 480,
                 Stretch = Windows.UI.Xaml.Media.Stretch.Uniform });

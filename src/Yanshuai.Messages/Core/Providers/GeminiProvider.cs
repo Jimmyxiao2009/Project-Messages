@@ -193,17 +193,17 @@ namespace Yanshuai.Messages.Core
                             var value = text.Value<string>();
                             if (!string.IsNullOrEmpty(value))
                             {
-                                acc.AppendContent(value);
-                                if (onChunk != null) onChunk(new StreamChunk { ContentDelta = value });
+                                if ((bool?)part["thought"] == true)
+                                {
+                                    acc.AppendReasoning(value);
+                                    onChunk?.Invoke(new StreamChunk { ReasoningDelta = value });
+                                }
+                                else
+                                {
+                                    acc.AppendContent(value);
+                                    onChunk?.Invoke(new StreamChunk { ContentDelta = value });
+                                }
                             }
-                        }
-
-                        // 思考内容（部分模型会以 thought 标记返回）
-                        if (part["thought"] != null && part["thought"].Type == JTokenType.Boolean
-                            && part["thought"].Value<bool>() && text != null && text.Type == JTokenType.String)
-                        {
-                            var thinking = text.Value<string>();
-                            if (!string.IsNullOrEmpty(thinking)) acc.AppendReasoning(thinking);
                         }
 
                         var functionCall = part["functionCall"];
@@ -319,6 +319,8 @@ namespace Yanshuai.Messages.Core
             {
                 generationConfig["maxOutputTokens"] = request.MaxTokens.Value;
             }
+            if (api != null && api.ResolveMetadata(api.Model).Reasoning == true)
+                generationConfig["thinkingConfig"] = new JObject { ["includeThoughts"] = true };
             if (generationConfig.Count > 0) body["generationConfig"] = generationConfig;
 
             if (api != null && api.CustomBody != null)

@@ -361,8 +361,11 @@ namespace Yanshuai.Messages.Core
                 WorkspaceLayout.ConversationFile(slug, conversation.Id),
                 JsonStore.Serialize(conversation)).ConfigureAwait(false);
 
-            if (!updateIndex) return;
+            if (updateIndex) await UpdateConversationIndexAsync(slug, conversation).ConfigureAwait(false);
+        }
 
+        internal async Task UpdateConversationIndexAsync(string slug, Conversation conversation)
+        {
             var index = await LoadIndexAsync(slug, false).ConfigureAwait(false);
             index.Upsert(new ConversationIndexEntry
             {

@@ -565,6 +565,7 @@ namespace Yanshuai.Messages.Tests
                 {
                     server.Enqueue(new FakeTurn { Content = "收到" });
                     var env = BuildEnv(server, false);
+                    env.Conversation.Title = "新对话";
 
                     env.Chat.SendAsync("帮我看看登录为什么失败", null, new AgentObserver(), CancellationToken.None).Wait();
 

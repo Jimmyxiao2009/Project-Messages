@@ -197,7 +197,6 @@ namespace Yanshuai.Messages.Core
             var startedAt = _clock.UtcNow;
             var compressed = false;
             var savedTokens = 0;
-            TurnCounter++;
 
             var effectiveApi = ModelSelection.Resolve(_workspace.ApiProfiles, Profile, Conversation);
             if (effectiveApi == null) return FailLocal(result, "选中的 Provider 不存在。请重新选择 Provider 与模型。");
@@ -244,15 +243,25 @@ namespace Yanshuai.Messages.Core
                 foreach (var attachment in attachments) userMessage.Attachments.Add(attachment);
             }
             Conversation.Messages.Add(userMessage);
+            try
+            {
+                await _workspace.SaveConversationAsync(Profile.Slug, Conversation, false).ConfigureAwait(false);
+            }
+            catch
+            {
+                Conversation.Messages.Remove(userMessage);
+                throw;
+            }
             IsDraft = false;
-            await _workspace.SaveConversationAsync(Profile.Slug, Conversation).ConfigureAwait(false);
+            TurnCounter++;
             observer?.MessageAppended?.Invoke(userMessage);
 
-            if (Conversation.Messages.Count <= 1 || IsUntitled(Conversation.Title))
+            if (IsUntitled(Conversation.Title))
             {
                 Conversation.Title = SuggestTitle(text);
                 Conversation.TitleSource = "auto";
             }
+            await _workspace.UpdateConversationIndexAsync(Profile.Slug, Conversation).ConfigureAwait(false);
             // 旧建议对应的是上一条回复，发出新消息后就作废
             Conversation.Suggestions = new List<string>();
             Conversation.SuggestionsFor = "";
@@ -303,7 +312,7 @@ namespace Yanshuai.Messages.Core
 
             State = RunState.Thinking;
             result = await _runner.RunAsync(request, ct).ConfigureAwait(false);
-            State = result.Outcome == AgentOutcome.Cancelled ? RunState.Stopped
+            State = result.Outcome == AgentOutcome.Cancelled || result.Outcome == AgentOutcome.LimitReached ? RunState.Stopped
                   : result.Outcome == AgentOutcome.Failed ? RunState.Failed
                   : RunState.Done;
 
@@ -578,6 +587,7 @@ namespace Yanshuai.Messages.Core
                 // 工具层还要再查一次 ScriptEnabled —— 两道门都过才真的执行，
                 // 因为 Resolve() 只影响工具清单，改档案后清单可能还没刷新。
                 ScriptRuntime = ScriptRuntime,
+                PythonPackages = new PythonWheelStore(_store),
                 ScriptHost = ScriptHost ?? NoScriptHostBridge.Instance,
                 Interaction = _interaction,
                 ScriptEnabled = Profile != null && Profile.Tools.ScriptEnabled

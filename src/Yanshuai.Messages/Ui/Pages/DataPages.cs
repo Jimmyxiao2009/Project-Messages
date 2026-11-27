@@ -118,16 +118,16 @@ namespace Yanshuai.Messages.Ui.Pages
                 }
                 Text(file.Name); Text(manifest.ProfileCount + " 个档案 · " + manifest.ConversationCount + " 个会话 · " + manifest.Entries.Count + " 个文件");
                 Text(manifest.CreatedAtUtc.ToLocalTime().ToString("g"), true);
-                Text("恢复会覆盖包内同名数据，其他文件保留。系统先保存恢复前备份；密钥需重新配置。", true);
+                Text("恢复会覆盖包内同名数据，其他文件保留。系统先保存被覆盖文件的副本；密钥需重新配置。", true);
                 Command("恢复", Symbol.Upload, async delegate {
                     RequireIdle();
-                    if (!await Confirm("覆盖当前工作区？", "将用此备份替换现有文件。先自动备份当前状态。", "恢复")) return;
+                    if (!await Confirm("覆盖当前工作区？", "系统会先复制所有即将覆盖的文件。", "恢复")) return;
                     RestoreResult result;
                     using (var stream = await file.OpenStreamForReadAsync())
                         result = await S.Backup.RestoreAsync(stream, "_restore", null, Lifetime.Token);
                     if (!result.Ok) throw new InvalidOperationException(result.Error);
                     await W.ReloadAsync();
-                    Title("恢复完成", "备份与恢复"); Text("已恢复 " + result.RestoredFiles + " 个文件。"); Text("恢复前备份：" + result.SafetyBackupPath, true);
+                    Title("恢复完成", "备份与恢复"); Text("已恢复 " + result.RestoredFiles + " 个文件。"); if (result.SafetyBackupPath.Length > 0) Text("被覆盖文件的副本：" + result.SafetyBackupPath, true);
                     foreach (var warning in result.Warnings) Text(warning, true);
                     Command("完成", Symbol.Accept, delegate { Context.Close(); return Task.CompletedTask; });
                 });
@@ -144,7 +144,7 @@ namespace Yanshuai.Messages.Ui.Pages
                     BackupResult result;
                     using (var stream = await file.OpenStreamForWriteAsync()) {
                         stream.SetLength(0);
-                        result = await S.Backup.CreateAsync(stream, W, "1.1.0", S.Device.DeviceFamily,
+                        result = await S.Backup.CreateAsync(stream, W, Windows.ApplicationModel.Package.Current.Id.Version.Major + "." + Windows.ApplicationModel.Package.Current.Id.Version.Minor + "." + Windows.ApplicationModel.Package.Current.Id.Version.Build + "." + Windows.ApplicationModel.Package.Current.Id.Version.Revision, S.Device.DeviceFamily,
                             delegate (int done, int total, string path) {
                                 var ignored = Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Normal, delegate {
                                     Status.Text = "正在备份 " + done + " / " + total + " · " + WorkspaceLayout.FileName(path);

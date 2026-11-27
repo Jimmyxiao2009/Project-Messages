@@ -36,7 +36,36 @@ namespace Yanshuai.Messages.Ui
             }
         }
 
-        private readonly List<Attachment> _pendingAttachments = new List<Attachment>();
+        private List<Attachment> _pendingAttachments = new List<Attachment>();
+        private readonly Dictionary<string, PendingTurn> _composerDrafts = new Dictionary<string, PendingTurn>();
+        private string _composerConversationId = "";
+
+        private void BindComposer(Conversation conversation)
+        {
+            string id = conversation?.Id ?? "";
+            if (_composerConversationId == id) return;
+            if (_composerConversationId.Length > 0)
+            {
+                if (!string.IsNullOrEmpty(ComposerBox.Text) || _pendingAttachments.Count > 0)
+                    _composerDrafts[_composerConversationId] = new PendingTurn { Text = ComposerBox.Text, Attachments = _pendingAttachments };
+                else _composerDrafts.Remove(_composerConversationId);
+            }
+
+            _composerConversationId = id;
+            PendingTurn draft;
+            if (_composerDrafts.TryGetValue(id, out draft))
+            {
+                ComposerBox.Text = draft.Text;
+                _pendingAttachments = (List<Attachment>)draft.Attachments;
+                _composerDrafts.Remove(id);
+            }
+            else
+            {
+                ComposerBox.Text = "";
+                _pendingAttachments = new List<Attachment>();
+            }
+            RefreshAttachmentHint();
+        }
         private readonly List<StepRecord> _liveSteps = new List<StepRecord>();
         private PageContext _detailContext;
         private DispatcherTimer _streamTimer;
@@ -47,17 +76,6 @@ namespace Yanshuai.Messages.Ui
         {
             if (_startupApplied) return; _startupApplied = true;
             var settings = _services.Workspace.Settings;
-            var crash = await Windows.Storage.ApplicationData.Current.LocalFolder.TryGetItemAsync("crash.log") as Windows.Storage.StorageFile;
-            if (crash != null) {
-                var properties = await crash.GetBasicPropertiesAsync();
-                long timestamp = properties.DateModified.UtcDateTime.Ticks;
-                if (timestamp > settings.LastSeenCrash) {
-                    settings.LastSeenCrash = timestamp; await _services.Workspace.SaveSettingsAsync();
-                    var choice = await new ContentDialog { Title = "上次异常退出", Content = "已保留本地崩溃记录，可查看后继续使用。",
-                        PrimaryButtonText = "查看记录", CloseButtonText = "继续" }.ShowAsync();
-                    if (choice == ContentDialogResult.Primary) { OpenDetails<DiagnosticsPage>(null, "crash"); return; }
-                }
-            }
             if (!settings.OnboardingComplete && _services.Workspace.Profiles.Count == 0 && _services.Workspace.ApiProfiles.Items.Count == 0) {
                 OpenDetails<OnboardingPage>(); return;
             }
@@ -174,12 +192,12 @@ namespace Yanshuai.Messages.Ui
                     var active = _services.Chat.Conversation;
                     var p = active != null ? _services.Workspace.FindProfile(active.ProfileId) : null;
                     if (p == null) CloseChat();
-                    else if (_services.Chat.IsDraft) { ShowChat(); await RenderAsync(); }
+                    else if (_services.Chat.IsDraft) { await RenderAsync(); }
                     else if (!await _services.Files.ExistsAsync(WorkspaceLayout.ConversationFile(p.Slug, active.Id))) CloseChat();
                     else {
                         await _services.OpenProfileAsync(p);
                         await _services.Chat.OpenConversationAsync(await _services.Workspace.LoadConversationAsync(p.Slug, active.Id));
-                        ShowChat(); await RenderAsync();
+                        await RenderAsync();
                     }
                 }
                 if (ChatView.Visibility == Visibility.Visible) RestoreSuggestions();
@@ -192,7 +210,8 @@ namespace Yanshuai.Messages.Ui
             if (profile == null || conversation == null) throw new InvalidOperationException("会话已不存在。");
             DetailFrame.Visibility = Visibility.Collapsed; DetailFrame.Content = null; DetailFrame.BackStack.Clear(); DetailFrame.ForwardStack.Clear();
             await _services.OpenProfileAsync(profile); await _services.Chat.OpenConversationAsync(conversation);
-            ShowChat(); await RenderAsync();
+            await ShowChatAsync();
+            if (_services.Chat.IsDraft) return;
             _services.Workspace.Settings.LastProfileId = profile.Id;
             _services.Workspace.Settings.LastConversationId = conversation.Id;
             await _services.Workspace.SaveSettingsAsync();
@@ -306,7 +325,7 @@ namespace Yanshuai.Messages.Ui
             AddMenu(menu, "删除", async delegate {
                 if (_sending) { await ShowSimpleMessageAsync("正在生成，请先停止。"); return; }
                 var result = await new ContentDialog { Title = "删除消息？", Content = "原候选仍会保留，当前消息将从活跃历史中移除。",
-                    PrimaryButtonText = "删除", CloseButtonText = "取消" }.ShowAsync();
+                    PrimaryButtonText = "删除", SecondaryButtonText = "取消" }.ShowAsync();
                 if (result != ContentDialogResult.Primary) return;
                 _services.Chat.Conversation.Messages.Remove(message);
                 _services.Chat.Conversation.Summary = ""; _services.Chat.Conversation.SummarizedUpTo = -1;
@@ -371,8 +390,51 @@ namespace Yanshuai.Messages.Ui
             if (row != null) row.ToggleRail();
         }
 
+        private StepRecord _liveReasoning;
+        private readonly System.Text.StringBuilder _reasoningText = new System.Text.StringBuilder();
+        private bool _reasoningDirty;
+
+        private void AppendReasoningDelta(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return;
+            _reasoningText.Append(text);
+            if (_liveReasoning == null)
+            {
+                _liveReasoning = new StepRecord
+                {
+                    Kind = StepKind.Reasoning,
+                    State = StepState.Running,
+                    Title = "思考",
+                    Body = text,
+                    StartedAtUtc = DateTimeOffset.UtcNow
+                };
+                _liveSteps.Add(_liveReasoning);
+                var ignored = RenderAsync();
+            }
+            else _reasoningDirty = true;
+            EnsureStreamTimer();
+        }
+
+        private void ClearLiveReasoning()
+        {
+            if (_liveReasoning != null) _liveSteps.Remove(_liveReasoning);
+            _liveReasoning = null;
+            _reasoningText.Clear();
+            _reasoningDirty = false;
+        }
+
         private void FlushStreaming()
         {
+            if (_reasoningDirty && _liveReasoning != null)
+            {
+                _reasoningDirty = false;
+                _liveReasoning.Body = _reasoningText.ToString();
+                foreach (var row in _rows)
+                    if (row.Kind == RowKind.Process && row.Row.Steps.Contains(_liveReasoning))
+                        row.RaiseProcessChanged();
+                ScrollToEnd();
+            }
+
             int target = _streamingText.Length;
             if (!_streamDirty || _shownLength >= target) {
                 // 追平了就停表，下一段增量到来时 AppendDelta 会重新启动

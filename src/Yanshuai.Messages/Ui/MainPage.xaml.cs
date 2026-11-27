@@ -282,7 +282,7 @@ namespace Yanshuai.Messages.Ui
         // ═════════════════════════════════════════════════════════════════
         private async void ConversationList_ItemClick(object sender, ItemClickEventArgs e)
         {
-            if (_sending) { var active = e.ClickedItem as ConversationVm; if (active != null && _services.Chat.Conversation != null && active.Entry.Id == _services.Chat.Conversation.Id) { ShowChat(); return; } await ShowSimpleMessageAsync("当前会话正在生成，请先等本轮结束或停止。"); return; }
+            if (_sending) { var active = e.ClickedItem as ConversationVm; if (active != null && _services.Chat.Conversation != null && active.Entry.Id == _services.Chat.Conversation.Id) { await ShowChatAsync(); return; } await ShowSimpleMessageAsync("当前会话正在生成，请先等本轮结束或停止。"); return; }
             var vm = e.ClickedItem as ConversationVm;
             if (vm == null) return;
 
@@ -293,8 +293,6 @@ namespace Yanshuai.Messages.Ui
                 return;
             }
 
-            await _services.OpenProfileAsync(profile);
-
             var conversation = await _services.Workspace.LoadConversationAsync(profile.Slug, vm.Entry.Id);
             if (conversation == null)
             {
@@ -302,8 +300,7 @@ namespace Yanshuai.Messages.Ui
                 return;
             }
 
-            await _services.Chat.OpenConversationAsync(conversation);
-            ShowChat();
+            await OpenChatFromPageAsync(profile, conversation);
         }
 
         private void NewConversation_Click(object sender, RoutedEventArgs e)
@@ -365,10 +362,10 @@ namespace Yanshuai.Messages.Ui
         // ═════════════════════════════════════════════════════════════════
         // 会话页
         // ═════════════════════════════════════════════════════════════════
-        private void ShowChat()
+        private async Task ShowChatAsync()
         {
             _followTail = true;
-            AttachButton.IsEnabled = !_services.Chat.IsDraft;
+            AttachButton.IsEnabled = true;
             HomeView.Visibility = Visibility.Collapsed;
             ChatView.Visibility = Visibility.Visible;
             ChatBackButton.Visibility = ThemeHelper.IsMobile ? Visibility.Collapsed : Visibility.Visible;
@@ -377,6 +374,7 @@ namespace Yanshuai.Messages.Ui
 
             var profile = _services.Chat.Profile;
             var conversation = _services.Chat.Conversation;
+            BindComposer(conversation);
 
             ChatTitle.Text = conversation != null && !string.IsNullOrEmpty(conversation.Title)
                 ? conversation.Title
@@ -388,7 +386,7 @@ namespace Yanshuai.Messages.Ui
                 : (api != null ? api.Model : "");
             ChatSubtitle.Text = string.IsNullOrEmpty(model) ? "未配置模型" : model;
 
-            var ignored = RenderAsync();
+            await RenderAsync();
             var quickIgnored = EnsureQuickMessagesAsync();
             RestoreSuggestions();
             ComposerBox.Focus(FocusState.Programmatic);
@@ -404,8 +402,7 @@ namespace Yanshuai.Messages.Ui
 
         private void ChatBack_Click(object sender, RoutedEventArgs e)
         {
-            var ignored = StopSpeechAsync();
-            CloseChat();
+            OnBackRequested();
         }
 
         /// <summary>
@@ -684,7 +681,7 @@ namespace Yanshuai.Messages.Ui
                 Title = "翻译成",
                 Content = picker,
                 PrimaryButtonText = "翻译",
-                CloseButtonText = "取消"
+                SecondaryButtonText = "取消"
             };
 
             if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
@@ -848,19 +845,19 @@ namespace Yanshuai.Messages.Ui
             ComposerFlyout.Hide();
             OpenDetails<FilesPage>(null, "attachments");
         }
-        private async Task RenderAsync()
+        private async Task RenderAsync(bool? isRunning = null)
         {
             BindTimelineScroll();
             int generation = ++_renderGeneration;
             double position = _timelineScroll != null && !_followTail ? _timelineScroll.VerticalOffset : -1;
             _suppressScrollObservation = true;
-            var liveText = _sending ? _streamingText.ToString() : "";
+            bool running = isRunning ?? _sending;
+            var liveText = running ? _streamingText.ToString() : "";
             _streamDirty = false;
             _rows.Clear(); _streamingRow = null; _streamingText.Clear(); _shownLength = 0;
             var conversation = _services.Chat.Conversation;
             if (conversation == null) { _suppressScrollObservation = false; return; }
-            UpdateChatStatus();
-            var projected = TimelineProjector.Project(conversation, _sending, _liveSteps);
+            var projected = TimelineProjector.Project(conversation, running, _liveSteps);
             if (_historyConversationId != conversation.Id) { _historyConversationId = conversation.Id; _historyLimit = _services.Workspace.Settings.HistoryPageSize; }
             int hidden = Math.Max(0, projected.Count - _historyLimit);
             LoadHistoryButton.Visibility = hidden > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -904,6 +901,11 @@ namespace Yanshuai.Messages.Ui
             if (string.IsNullOrEmpty(content)) return;
             _streamingText.Append(content);
             _streamDirty = true;
+            EnsureStreamTimer();
+        }
+
+        private void EnsureStreamTimer()
+        {
             if (_streamTimer == null)
             {
                 _streamTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(TypewriterTickMs) };
@@ -970,32 +972,40 @@ namespace Yanshuai.Messages.Ui
                 foreach (var attachment in attachments) _pendingAttachments.Add(attachment);
                 RefreshAttachmentHint(); return;
             }
-            await CancelFollowUpsAsync();
             _sending = true;
             _suggestions = new List<string>();
             UpdateSuggestionBar();
-            SetRunning(true, "正在生成");
-
             _sendCts = new CancellationTokenSource();
+            SetRunning(true, "正在生成");
             var observer = BuildObserver();
+            var messageAppended = observer.MessageAppended;
+            bool accepted = false;
+            observer.MessageAppended = delegate (Message message)
+            {
+                if (message.Role == MessageRole.User) accepted = true;
+                messageAppended(message);
+            };
 
             try
             {
+                await CancelFollowUpsAsync();
                 var result = await _services.Chat.SendAsync(text, attachments, observer, _sendCts.Token);
 
                 if (result.Outcome == AgentOutcome.Failed && !string.IsNullOrEmpty(result.ErrorMessage))
                 {
-                    // 错误已经作为一条失败消息落进会话（时间线上是红色错误行）
+                    if (!accepted) RestoreUnsentTurn(text, attachments);
                     SetRunning(false, "");
                     await ShowSimpleMessageAsync(result.ErrorMessage);
                 }
             }
             catch (OperationCanceledException)
             {
+                if (!accepted) RestoreUnsentTurn(text, attachments);
                 SetRunning(false, "");
             }
             catch (Exception ex)
             {
+                if (!accepted) RestoreUnsentTurn(text, attachments);
                 App.WriteCrashLog("SEND", ex);
                 await ShowSimpleMessageAsync("发送失败：" + ex.Message);
             }
@@ -1003,18 +1013,46 @@ namespace Yanshuai.Messages.Ui
             {
                 if (_streamTimer != null) _streamTimer.Stop();
                 _liveSteps.Clear();
-                _sending = false;
+                ClearLiveReasoning();
                 var completedCts = _sendCts;
                 _sendCts = null;
                 if (completedCts != null) completedCts.Dispose();
-                AttachButton.IsEnabled = !_services.Chat.IsDraft;
+                if (!_services.Chat.IsDraft && _services.Chat.Conversation != null &&
+                    _services.Workspace.Settings.LastConversationId != _services.Chat.Conversation.Id)
+                {
+                    _services.Workspace.Settings.LastProfileId = _services.Chat.Profile.Id;
+                    _services.Workspace.Settings.LastConversationId = _services.Chat.Conversation.Id;
+                    try { await _services.Workspace.SaveSettingsAsync(); }
+                    catch (Exception ex) { App.WriteCrashLog("LAST_CONVERSATION", ex); }
+                }
                 SetRunning(false, "");
-                await RenderAsync();
-                await RefreshConversationsAsync();
+                try
+                {
+                    UpdateChatStatus();
+                    await RenderAsync(false);
+                    await RefreshConversationsAsync();
+                }
+                finally { _sending = false; }
+                if (!accepted)
+                {
+                    var turns = _queuedTurns.ToArray();
+                    _queuedTurns.Clear();
+                    for (int i = turns.Length - 1; i >= 0; i--)
+                        RestoreUnsentTurn(turns[i].Text, turns[i].Attachments);
+                }
                 if (_queuedTurns.Count > 0) { var queued = _queuedTurns.Dequeue(); await RunTurnAsync(queued.Text, queued.Attachments); }
-                else StartFollowUps();
+                else if (accepted && !_offline) StartFollowUps();
             }
         }
+        private void RestoreUnsentTurn(string text, IList<Attachment> attachments)
+        {
+            string current = ComposerBox.Text;
+            ComposerBox.Text = string.IsNullOrEmpty(text) ? current :
+                string.IsNullOrEmpty(current) ? text : text + "\n" + current;
+            _pendingAttachments.InsertRange(0, attachments);
+            RefreshAttachmentHint();
+        }
+
         private AgentObserver BuildObserver()
         {
             return new AgentObserver
@@ -1035,7 +1073,7 @@ namespace Yanshuai.Messages.Ui
                 {
                     RunOnUi(delegate
                     {
-                        if (message.Role == MessageRole.Assistant) { _streamingText.Clear(); _streamingRow = null; _shownLength = 0; }
+                        if (message.Role == MessageRole.Assistant) { ClearLiveReasoning(); _streamingText.Clear(); _streamingRow = null; _shownLength = 0; }
                         // 定稿了就重建时间线（流式的临时行会被真实行取代）
                         var ignored = RenderAsync();
                     });
@@ -1063,7 +1101,7 @@ namespace Yanshuai.Messages.Ui
 
                 AssistantDelta = delegate (string content, string reasoning)
                 {
-                    RunOnUi(delegate { AppendDelta(content); });
+                    RunOnUi(delegate { AppendReasoningDelta(reasoning); AppendDelta(content); });
                 },
 
                 Notice = delegate (string notice)
@@ -1103,7 +1141,47 @@ namespace Yanshuai.Messages.Ui
             }
         }
 
-        private void Attach_Click(object sender, RoutedEventArgs e) { OpenDetails<FilesPage>(null, "attachments"); }
+        private void Attach_Click(object sender, RoutedEventArgs e)
+        {
+            var menu = new MenuFlyout();
+            AddMenu(menu, "选照片", async delegate { await PickComposerAttachmentAsync(true); });
+            AddMenu(menu, "选文件", async delegate { await PickComposerAttachmentAsync(false); });
+            AddMenu(menu, "会话附件", delegate { OpenDetails<FilesPage>(null, "attachments"); });
+            menu.ShowAt((FrameworkElement)sender);
+        }
+
+        private async Task PickComposerAttachmentAsync(bool image)
+        {
+            if (_pickingAttachment || _pendingAttachments.Count >= Limits.MaxAttachments)
+            {
+                if (!_pickingAttachment) await ShowSimpleMessageAsync("附件数量达到上限。");
+                return;
+            }
+            var conversation = _services.Chat.Conversation;
+            var profile = _services.Chat.Profile;
+            if (conversation == null || profile == null) return;
+
+            _pickingAttachment = true;
+            try
+            {
+                var file = await FilesPage.PickAsync(image);
+                if (file == null || _composerConversationId != conversation.Id) return;
+                var attachments = await FilePreviewPage.PrepareAttachmentsAsync(_services, profile, file, Limits.MaxAttachments - _pendingAttachments.Count, CancellationToken.None);
+                if (_composerConversationId != conversation.Id || _pendingAttachments.Count + attachments.Count > Limits.MaxAttachments)
+                {
+                    foreach (var attachment in attachments)
+                        try { await _services.Files.DeleteAsync(attachment.Path); } catch (Exception) { }
+                    if (_composerConversationId == conversation.Id) await ShowSimpleMessageAsync("附件数量达到上限。");
+                    return;
+                }
+                _pendingAttachments.AddRange(attachments);
+                RefreshAttachmentHint();
+            }
+            catch (Exception ex) { await ShowSimpleMessageAsync("无法添加附件：" + ex.Message); }
+            finally { _pickingAttachment = false; }
+        }
+
+        private bool _pickingAttachment;
 
         // ═════════════════════════════════════════════════════════════════
         // 审批桥
@@ -1117,10 +1195,13 @@ namespace Yanshuai.Messages.Ui
         // ═════════════════════════════════════════════════════════════════
         public bool OnBackRequested()
         {
+            if (Windows.UI.ViewManagement.InputPane.GetForCurrentView().OccludedRect.Height > 0 &&
+                Windows.UI.ViewManagement.InputPane.GetForCurrentView().TryHide()) return true;
+
             if (InteractionFrame.Visibility == Visibility.Visible)
             {
                 var page = InteractionFrame.Content as DetailPage;
-                if (page != null) page.Back();
+                if (page != null) { InteractionFrame.Visibility = Visibility.Collapsed; }
                 else { InteractionFrame.Visibility = Visibility.Collapsed; NoticeBanner.Visibility = Visibility.Collapsed; }
                 return true;
             }
@@ -1137,6 +1218,12 @@ namespace Yanshuai.Messages.Ui
                 SearchBox.Visibility = Visibility.Collapsed;
                 SearchBox.Text = "";
                 var ignored = RefreshConversationsAsync();
+                return true;
+            }
+
+            if (HomePivot.SelectedIndex > 0)
+            {
+                HomePivot.SelectedIndex = 0;
                 return true;
             }
 
@@ -1198,7 +1285,7 @@ namespace Yanshuai.Messages.Ui
                 {
                     Title = "提示",
                     Content = new TextBlock { Text = text ?? "", TextWrapping = TextWrapping.Wrap },
-                    CloseButtonText = "好"
+                    SecondaryButtonText = "好"
                 };
                 await dialog.ShowAsync();
             }

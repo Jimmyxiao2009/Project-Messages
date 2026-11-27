@@ -28,6 +28,7 @@ namespace Yanshuai.Messages.Ui.Pages
             if (selected.Count == 0) Text(archived ? "暂无归档会话。" : "暂无会话。");
             Command(archived ? "取消归档" : "归档", Symbol.Folder, async delegate {
                 RequireIdle();
+                if (!selected.Values.Any(x => x.IsChecked == true)) throw new InvalidOperationException("先选择会话。");
                 foreach (var item in selected.Where(x => x.Value.IsChecked == true)) {
                     var p = W.FindProfile(item.Key.ProfileId); var c = await W.LoadConversationAsync(p.Slug, item.Key.Id);
                     c.Archived = !archived; await W.SaveConversationAsync(p.Slug, c);

@@ -475,7 +475,7 @@ namespace Yanshuai.Messages.Ui.Pages
         protected async Task<bool> Confirm(string title, string detail, string action = "确认")
         {
             return await new ContentDialog { Title = title, Content = new TextBlock { Text = detail, TextWrapping = TextWrapping.Wrap },
-                PrimaryButtonText = action, CloseButtonText = "取消", RequestedTheme = RequestedTheme }.ShowAsync()
+                PrimaryButtonText = action, SecondaryButtonText = "取消", RequestedTheme = RequestedTheme }.ShowAsync()
                 == ContentDialogResult.Primary;
         }
 

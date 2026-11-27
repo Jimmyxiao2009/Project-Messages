@@ -306,7 +306,7 @@
               <ui:SettingRow Glyph="&#xE90F;" Title="内置工具" Subtitle="文件、网页、日历、run_python 等" Tag="tools" Click="PageLink_Click" />
               <ui:SettingRow Glyph="&#xE71B;" Title="MCP 服务器" Tag="mcp" Click="PageLink_Click" />
               <ui:SettingRow Glyph="&#xEA80;" Title="技能" Tag="skills" Click="PageLink_Click" />
-              <ui:SettingRow Glyph="&#xE8CC;" Title="本地包" Subtitle="Chronos 模块（编译一次，反复加载）" Tag="packages" Click="PageLink_Click" />
+              <ui:SettingRow Glyph="&#xE8CC;" Title="Python 模块" Subtitle="导入或卸载纯 Python wheel" Tag="packages" Click="PageLink_Click" />
               <ui:SettingRow x:Name="PermissionsRow" Glyph="&#xE8D7;" Title="权限记录" Click="Permissions_Click" />
               <ui:SettingRow Glyph="&#xE8B7;" Title="授权目录" Subtitle="允许工具读写的文件夹" Tag="folders" Click="PageLink_Click" />
 

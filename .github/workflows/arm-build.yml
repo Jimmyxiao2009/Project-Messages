@@ -1,0 +1,27 @@
+name: ARM32 UWP build check
+on:
+  push:
+    branches: [codex/yanshuai-arm-build-check-20261127]
+permissions:
+  contents: read
+jobs:
+  arm:
+    runs-on: windows-2022
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@v4
+      - name: Locate toolchain and build unsigned ARM32 package
+        shell: pwsh
+        run: |
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          $msbuild = & $vswhere -latest -requires Microsoft.Component.MSBuild -find 'MSBuild\**\Bin\MSBuild.exe' | Select-Object -First 1
+          if (!$msbuild) { throw 'MSBuild is unavailable on this runner.' }
+          $mobileSdk = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\Extension SDKs\WindowsMobile\10.0.19041.0\SDKManifest.xml'
+          Write-Host "Windows Mobile SDK manifest present: $(Test-Path $mobileSdk)"
+          & $msbuild src/Yanshuai.Messages/Yanshuai.Messages.csproj /restore /t:Build /v:minimal /p:Configuration=Release /p:Platform=ARM /p:AppxBundle=Never /p:AppxPackageSigningEnabled=false
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: yanshuai-arm32-unsigned
+          path: src/Yanshuai.Messages/AppPackages/**/*.appx
+          if-no-files-found: error

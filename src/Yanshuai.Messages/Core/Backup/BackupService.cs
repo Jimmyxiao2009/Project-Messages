@@ -194,8 +194,8 @@ namespace Yanshuai.Messages.Core
 
                         try
                         {
-                            var entry = zip.CreateEntry(file, CompressionLevel.Optimal);
                             var bytes = await _store.ReadBytesAsync(file).ConfigureAwait(false);
+                            var entry = zip.CreateEntry(file, CompressionLevel.Optimal);
 
                             using (var stream = entry.Open())
                             {
@@ -213,6 +213,15 @@ namespace Yanshuai.Messages.Core
                             result.Warnings.Add("跳过无法读取的文件：" + file);
                         }
                     }
+
+                    if (manifest.Entries.Count == 0)
+                    {
+                        result.Error = "没有成功备份任何文件。";
+                        return result;
+                    }
+                    manifest.ConversationCount = manifest.Entries.FindAll(path => path.Contains("/conversations/")
+                        && path.EndsWith(".json", StringComparison.OrdinalIgnoreCase)
+                        && WorkspaceLayout.FileName(path) != "index.json").Count;
 
                     // 清单最后写，它记录的 Entries 才是实际写进去的那些
                     var manifestEntry = zip.CreateEntry(BackupNaming.ManifestEntryName, CompressionLevel.Optimal);
@@ -378,102 +387,101 @@ namespace Yanshuai.Messages.Core
                 return result;
             }
 
-            if (string.IsNullOrEmpty(stagingDir)) stagingDir = "_restore-staging";
-
-            try
-            {
-                source.Seek(0, SeekOrigin.Begin);
-            }
-            catch (Exception)
-            {
-                // 不支持 seek 的流也没关系，后面按顺序读
-            }
-
-            // ── 第一步：全部解压到临时区 ──
+            string run = Guid.NewGuid().ToString("N");
+            stagingDir = (string.IsNullOrEmpty(stagingDir) ? "_restore" : stagingDir) + "/" + run;
+            string safetyDir = "_backups/restore-" + run;
             var staged = new List<string>();
-
+            var originals = new List<string>();
+            var applied = new List<string>();
             try
             {
+                source.Position = 0;
+                var manifest = ReadManifest(source);
+                if (manifest == null || manifest.Entries == null || manifest.Entries.Count == 0)
+                    throw new InvalidDataException("备份清单无效或没有可恢复的数据。");
+
+                source.Position = 0;
                 using (var zip = new ZipArchive(source, ZipArchiveMode.Read, true))
                 {
-                    int index = 0;
-                    int total = zip.Entries.Count;
-
-                    foreach (var entry in zip.Entries)
+                    var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    foreach (var declared in manifest.Entries)
                     {
                         ct.ThrowIfCancellationRequested();
-                        index++;
+                        string name = NormalizeEntryName(declared);
+                        if (name == null || !string.Equals(declared, name, StringComparison.Ordinal)
+                            || name.StartsWith("_backups/", StringComparison.OrdinalIgnoreCase)
+                            || name.StartsWith("_restore/", StringComparison.OrdinalIgnoreCase)
+                            || name.Equals(BackupNaming.ManifestEntryName, StringComparison.OrdinalIgnoreCase)
+                            || !seen.Add(name))
+                            throw new InvalidDataException("备份清单包含无效或重复的文件。");
+                        WorkspaceOperations.ValidatePath(name);
+                        var entry = FindEntry(zip, name);
+                        if (entry == null) throw new InvalidDataException("备份缺少文件：" + name);
 
-                        var name = NormalizeEntryName(entry.FullName);
-                        if (name == null) continue;                          // 路径穿越，跳过
-                        if (name == BackupNaming.ManifestEntryName) continue;
-
-                        if (progress != null) progress(index, total, name);
-
-                        var target = stagingDir + "/" + name;
-
+                        progress?.Invoke(staged.Count + 1, manifest.Entries.Count, name);
                         using (var input = entry.Open())
                         {
                             var bytes = await ReadAllAsync(input, MaxEntryBytes).ConfigureAwait(false);
-                            // 必须按二进制写：备份里含图片，UTF-8 转字符串会破坏它
-                            await AtomicFile.WriteBytesAsync(_store, target, bytes).ConfigureAwait(false);
+                            await AtomicFile.WriteBytesAsync(_store, stagingDir + "/" + name, bytes).ConfigureAwait(false);
                         }
                         staged.Add(name);
                     }
                 }
-            }
-            catch (OperationCanceledException)
-            {
-                throw;
+
+                foreach (var name in staged)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    if (!await _store.ExistsAsync(name).ConfigureAwait(false)) continue;
+                    var original = await _store.ReadBytesAsync(name).ConfigureAwait(false);
+                    await AtomicFile.WriteBytesAsync(_store, safetyDir + "/" + name, original).ConfigureAwait(false);
+                    originals.Add(name);
+                }
+                if (originals.Count > 0)
+                {
+                    await AtomicFile.WriteAsync(_store, safetyDir + "/" + BackupNaming.ManifestEntryName,
+                        JsonStore.Serialize(new BackupManifest { Entries = originals, CreatedAtUtc = _clock.UtcNow })).ConfigureAwait(false);
+                    result.SafetyBackupPath = safetyDir;
+                }
+
+                foreach (var name in staged)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    var bytes = await _store.ReadBytesAsync(stagingDir + "/" + name).ConfigureAwait(false);
+                    applied.Add(name);
+                    await AtomicFile.WriteBytesAsync(_store, name, bytes).ConfigureAwait(false);
+                }
+                result.Ok = true;
+                result.RestoredFiles = applied.Count;
+                return result;
             }
             catch (Exception ex)
             {
-                result.Error = "解压失败，未改动任何现有数据：" + ex.Message;
+                for (int i = applied.Count - 1; i >= 0; i--)
+                {
+                    string name = applied[i];
+                    try
+                    {
+                        if (originals.Contains(name))
+                        {
+                            var original = await _store.ReadBytesAsync(safetyDir + "/" + name).ConfigureAwait(false);
+                            await AtomicFile.WriteBytesAsync(_store, name, original).ConfigureAwait(false);
+                        }
+                        else if (await _store.ExistsAsync(name).ConfigureAwait(false))
+                            await _store.DeleteAsync(name).ConfigureAwait(false);
+                    }
+                    catch (Exception) { result.Warnings.Add("未能还原：" + name); }
+                }
+                if (ex is OperationCanceledException && result.Warnings.Count == 0) throw;
+                result.Error = result.Warnings.Count == 0 ? "恢复失败，原有数据保留：" + ex.Message :
+                    "恢复失败，部分文件无法自动还原。原文件副本位于 " + result.SafetyBackupPath + "。";
                 return result;
             }
-
-            if (staged.Count == 0)
+            finally
             {
-                result.Error = "备份里没有可恢复的文件。";
-                return result;
+                await CleanupStagingAsync(stagingDir, staged).ConfigureAwait(false);
+                if (result.SafetyBackupPath.Length == 0)
+                    await CleanupStagingAsync(safetyDir, originals).ConfigureAwait(false);
             }
-
-            // ── 第二步：逐文件覆盖 ──
-            int restored = 0;
-            foreach (var name in staged)
-            {
-                ct.ThrowIfCancellationRequested();
-
-                try
-                {
-                    var bytes = await _store.ReadBytesAsync(stagingDir + "/" + name).ConfigureAwait(false);
-                    // 同样必须按二进制写回
-                    await AtomicFile.WriteBytesAsync(_store, name, bytes).ConfigureAwait(false);
-                    restored++;
-                }
-                catch (OperationCanceledException)
-                {
-                    throw;
-                }
-                catch (Exception)
-                {
-                    result.Warnings.Add("恢复失败：" + name);
-                }
-            }
-
-            // ── 第三步：清掉临时区 ──
-            await CleanupStagingAsync(stagingDir, staged).ConfigureAwait(false);
-
-            result.Ok = restored > 0;
-            result.RestoredFiles = restored;
-
-            if (!result.Ok) result.Error = "一个文件都没恢复成功。";
-
-            if (_log != null)
-            {
-                _log.Log(LogLevel.Info, "backup", "已恢复 " + restored.ToString(CultureInfo.InvariantCulture) + " 个文件");
-            }
-            return result;
         }
 
         private async Task CleanupStagingAsync(string stagingDir, List<string> files)

@@ -80,7 +80,8 @@ namespace Yanshuai.Messages.Core
     {
         Completed = 0,
         Cancelled = 1,
-        Failed = 2
+        Failed = 2,
+        LimitReached = 3
     }
 
     public sealed class AgentRunResult
@@ -301,6 +302,9 @@ namespace Yanshuai.Messages.Core
                     return result;
                 }
 
+                if (request.MaxTotalTokens > 0 && result.Usage.Total >= request.MaxTotalTokens)
+                    return AppendLimit(request, result, "本轮已达累计用量上限。可以继续发送消息。", "");
+
                 // 落一条"过程"助手消息（含 tool_calls），时间线会把它变成过程轨道
                 var assistantMessage = new Message
                 {
@@ -404,37 +408,31 @@ namespace Yanshuai.Messages.Core
                     }
                 }
 
-                if (request.MaxTotalTokens > 0 && result.Usage.Total > request.MaxTotalTokens)
-                {
-                    AppendNotice(conversation, "本轮累计用量已超过设定上限，先停在这里。");
-                    var stopMessage = new Message
-                    {
-                        Role = MessageRole.Assistant,
-                        IsFinal = true,
-                        Content = "这次的用量已经超过设定上限，我先停下。把任务拆小一点再继续会更稳。"
-                    };
-                    Append(request, result, stopMessage);
-                    observer.StateChanged?.Invoke(RunState.Done, "");
-                    result.Outcome = AgentOutcome.Completed;
-                    result.FinalMessage = stopMessage;
-                    return result;
-                }
-
                 conversation.Touch();
             }
 
-            // 轮次用尽
-            var exhausted = new Message
+            observer.StateChanged?.Invoke(RunState.Thinking, "工具已达轮次上限，正在整理结果");
+            var wrapUp = BuildChatRequest(request, PromptAssembler.Build(request.PromptContext), null, false);
+            var instruction = ChatTurn.User("已达到工具轮次上限。请仅根据已有工具结果汇报已完成事项、尚未完成的事项及下一步。");
+            wrapUp.Turns.Add(instruction);
+            var summary = await request.Provider.CompleteAsync(wrapUp, ct).ConfigureAwait(false);
+            if (summary != null) AddUsage(result.Usage, summary.Usage);
+            return AppendLimit(request, result, "已达到 " + maxTurns.ToString(CultureInfo.InvariantCulture) +
+                " 轮工具调用上限。可以发送消息继续。", summary != null && summary.Ok ? summary.Content : "");
+        }
+
+        private AgentRunResult AppendLimit(AgentRunRequest request, AgentRunResult result, string notice, string summary)
+        {
+            var message = new Message
             {
                 Role = MessageRole.Assistant,
                 IsFinal = true,
-                Content = "已经连续调用了 " + maxTurns.ToString(CultureInfo.InvariantCulture) +
-                          " 轮工具，先停在这里。可以让我接着做，或者把任务拆成几步。"
+                Content = string.IsNullOrWhiteSpace(summary) ? notice : summary + "\n\n" + notice
             };
-            Append(request, result, exhausted);
-            observer.StateChanged?.Invoke(RunState.Done, "");
-            result.Outcome = AgentOutcome.Completed;
-            result.FinalMessage = exhausted;
+            Append(request, result, message);
+            request.Observer?.StateChanged?.Invoke(RunState.Stopped, notice);
+            result.Outcome = AgentOutcome.LimitReached;
+            result.FinalMessage = message;
             return result;
         }
 

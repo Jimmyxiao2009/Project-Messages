@@ -15,6 +15,30 @@ namespace Yanshuai.Messages.Ui
         private sealed class PendingTurn { public string Text; public IList<Attachment> Attachments; }
         private readonly Queue<PendingTurn> _queuedTurns = new Queue<PendingTurn>();
 
+        private readonly SemaphoreSlim _interactionLock = new SemaphoreSlim(1, 1);
+
+        private async Task<T> PresentRequestAsync<T>(InteractionRequest request, string title, string detail,
+            TaskCompletionSource<T> completion, CancellationToken ct)
+        {
+            await _interactionLock.WaitAsync(ct);
+            try
+            {
+                using (ct.Register(delegate { completion.TrySetCanceled(); }))
+                {
+                    await Dispatcher.RunAsync(CoreDispatcherPriority.Normal, delegate
+                    {
+                        if (!ct.IsCancellationRequested) PresentRequest(request, title, detail);
+                    });
+                    return await completion.Task;
+                }
+            }
+            finally
+            {
+                try { await Dispatcher.RunAsync(CoreDispatcherPriority.Normal, CloseRequest); }
+                finally { _interactionLock.Release(); }
+            }
+        }
+
         private void WireFullScreenInteraction()
         {
             _services.Interaction.PermissionHandler = async delegate (ToolPermissionRequest permission, CancellationToken ct)
@@ -24,11 +48,7 @@ namespace Yanshuai.Messages.Ui
                     Permission = permission,
                     PermissionAnswer = delegate (bool allowed) { completion.TrySetResult(allowed); return Task.CompletedTask; }
                 };
-                using (ct.Register(delegate { completion.TrySetCanceled(); })) {
-                    await Dispatcher.RunAsync(CoreDispatcherPriority.Normal, delegate { PresentRequest(request, permission.Title, permission.Detail); });
-                    try { return await completion.Task; }
-                    finally { await Dispatcher.RunAsync(CoreDispatcherPriority.Normal, CloseRequest); }
-                }
+                return await PresentRequestAsync(request, permission.Title, permission.Detail, completion, ct);
             };
             _services.Interaction.AskHandler = async delegate (IReadOnlyList<AskQuestion> questions, CancellationToken ct)
             {
@@ -37,11 +57,7 @@ namespace Yanshuai.Messages.Ui
                     Questions = questions,
                     AskAnswer = delegate (IReadOnlyList<AskAnswer> answers) { completion.TrySetResult(answers); return Task.CompletedTask; }
                 };
-                using (ct.Register(delegate { completion.TrySetCanceled(); })) {
-                    await Dispatcher.RunAsync(CoreDispatcherPriority.Normal, delegate { PresentRequest(request, "向你追问", questions.Count + " 个问题"); });
-                    try { return await completion.Task; }
-                    finally { await Dispatcher.RunAsync(CoreDispatcherPriority.Normal, CloseRequest); }
-                }
+                return await PresentRequestAsync(request, "向你追问", questions.Count + " 个问题", completion, ct);
             };
         }
 

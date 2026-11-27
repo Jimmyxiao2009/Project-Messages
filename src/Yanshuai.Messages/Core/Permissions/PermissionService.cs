@@ -34,6 +34,7 @@ namespace Yanshuai.Messages.Core
             "send_sms",
             "read_image",
             "run_python",
+            "package_install",
             // Chronos 模块是设备上执行的**原生代码**，与 run_python 同级
             "run_module"
         };
@@ -227,6 +228,12 @@ namespace Yanshuai.Messages.Core
                     detail = ToolArguments.GetString(argumentJson, "number",
                              ToolArguments.GetString(argumentJson, "to", ""));
                     break;
+                case "package_install":
+                    detail = ToolArguments.GetString(argumentJson, "name", "");
+                    string path = ToolArguments.GetString(argumentJson, "path", "");
+                    string version = ToolArguments.GetString(argumentJson, "version", "");
+                    return "package_install:" + Uri.EscapeDataString(detail) + ":" +
+                        Uri.EscapeDataString(version) + ":" + Uri.EscapeDataString(path);
                 case "read_image":
                     detail = ToolArguments.GetString(argumentJson, "path", "");
                     break;
@@ -275,6 +282,14 @@ namespace Yanshuai.Messages.Core
                         ToolArguments.GetString(argumentJson, "number", ToolArguments.GetString(argumentJson, "to", ""))));
                     request.Fields.Add(new KeyValuePair<string, string>("内容",
                         TextUtil.Truncate(ToolArguments.GetString(argumentJson, "message", ""), 120)));
+                    break;
+
+                case "package_install":
+                    request.Title = "允许安装 Python 模块";
+                    request.Detail = "安装的包可被 Python 脚本导入并执行。";
+                    request.Fields.Add(new KeyValuePair<string, string>("PyPI 包", ToolArguments.GetString(argumentJson, "name", "")));
+                    request.Fields.Add(new KeyValuePair<string, string>("版本", ToolArguments.GetString(argumentJson, "version", "")));
+                    request.Fields.Add(new KeyValuePair<string, string>("本地文件", ToolArguments.GetString(argumentJson, "path", "")));
                     break;
 
                 case "read_image":

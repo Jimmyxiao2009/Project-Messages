@@ -21,6 +21,22 @@ namespace Yanshuai.Messages.Ui.Pages
                     Link<ToolDetailsPage>(tool.Name + (tool.IsSensitive ? " · 需批准" : ""), tool.Description, null, tool);
                 }
             }
+            if (Context.Profile != null)
+            {
+                var profile = Context.Profile;
+                Section("此档案使用的 MCP 服务器");
+                var selected = new Dictionary<string, CheckBox>();
+                foreach (var server in W.McpServers)
+                    selected[server.Id] = Check(server.Name, profile.Tools.McpServers.Contains(server.Id) ||
+                        profile.Tools.McpServers.Any(name => string.Equals(name, server.Name, StringComparison.OrdinalIgnoreCase)));
+                if (selected.Count > 0)
+                    Save(async delegate
+                    {
+                        RequireIdle();
+                        profile.Tools.McpServers = selected.Where(item => item.Value.IsChecked == true).Select(item => item.Key).ToList();
+                        await W.SaveProfileAsync(profile);
+                    });
+            }
             Section("扩展");
             Link<ExtensionsPage>("MCP 服务器", W.McpServers.Count + " 个配置", "mcp");
             Link<ExtensionsPage>("技能", W.Skills.Count + " 个", "skills");
@@ -40,7 +56,7 @@ namespace Yanshuai.Messages.Ui.Pages
             }
             if (tool == null || tool.Name == "run_python") {
                 Text(S.ScriptRuntime.IsAvailable ? "PyUwp 运行时可用。" : "此设备没有可用的 Python 运行时。");
-                Text("脚本开关和敏感操作审批均开启后才能执行。", true);
+                Text("运行时可用时，是否允许执行由对话中的权限档位决定。", true);
             }
             return Task.CompletedTask;
         }
@@ -67,7 +83,9 @@ namespace Yanshuai.Messages.Ui.Pages
                         var resolved = JsonBridge.Clone(server);
                         var token = S.Secrets.Get("mcp." + server.Id);
                         if (!string.IsNullOrEmpty(token)) resolved.Headers["Authorization"] = "Bearer " + token;
-                        var tools = await new McpClient(S.Http, resolved).ListToolsAsync(Lifetime.Token);
+                        var client = new McpClient(S.Http, resolved);
+                        var tools = await client.ListToolsAsync(Lifetime.Token);
+                        server.ToolDescriptions = client.ToolDescriptions; server.ToolSchemas = client.ToolSchemas;
                         server.Tools = tools; Text(server.Name + " · " + tools.Count + " 个工具");
                     } catch (Exception ex) { Text(server.Name + "：" + ex.Message); }
                 }

@@ -66,7 +66,7 @@ namespace Yanshuai.Messages.Platform
         private bool _initialized;
         private bool _initFailed;
         private string _initError = "";
-        private bool _wedged;              // 上一次执行超时 → 引擎线程回不来了
+        private volatile bool _wedged;              // 上一次执行超时 → 引擎线程回不来了
         private bool _disposed;
         private int _runs;
 
@@ -91,7 +91,7 @@ namespace Yanshuai.Messages.Platform
         {
             get
             {
-                if (_wedged) return "Python (PyUwp) —— 已卡死，需要重启应用";
+                if (_wedged) return "Python (PyUwp) —— 正在等待上一次调用返回";
                 if (_initFailed) return "Python (PyUwp) —— 初始化失败";
                 if (_initialized) return "Python (PyUwp) 运行时";
                 return "Python (PyUwp) 运行时（未初始化）";
@@ -109,8 +109,7 @@ namespace Yanshuai.Messages.Platform
             get
             {
                 if (_disposed) return false;
-                if (_wedged) return false;
-                return true;
+                return RuntimeDllPresent();
             }
         }
 
@@ -128,89 +127,92 @@ namespace Yanshuai.Messages.Platform
         // 执行
         // ═════════════════════════════════════════════════════════════════
 
+        private readonly SemaphoreSlim _runLock = new SemaphoreSlim(1, 1);
+
         public async Task<ScriptResult> RunAsync(ScriptRequest request, CancellationToken ct)
         {
-            var swRun = System.Diagnostics.Stopwatch.StartNew();
-            if (_disposed) return ScriptResult.Fail("disposed", "运行时已释放。");
-
-            if (_wedged)
-            {
-                return ScriptResult.Fail("engine_wedged",
-                    "上一次脚本超时后 Python 引擎没有恢复，需要重启应用才能再次执行脚本。");
-            }
-
-            // 调试日志：每次执行都记一行"现场"——工作目录、脚本长度、超时设定。
-            // 真机上"写文件超时"这类问题，没有这行信息根本没法判断是路径错了、
-            // 脚本卡在原生 IO 上、还是引擎线程已经死了。
-            var runDir = "";
-            try { runDir = _pathResolver != null && !string.IsNullOrEmpty(request.WorkingDirectory) ? _pathResolver(request.WorkingDirectory) : ""; }
-            catch (Exception) { runDir = ""; }
-            _log.Log(LogLevel.Info, "python",
-                "run#begin src=" + (request.Source != null ? request.Source.Length : 0)
-                + "B timeout=" + Math.Max(1, request.TimeoutSeconds) + "s dir=" + (runDir.Length == 0 ? "(none)" : runDir)
-                + " dirExists=" + (runDir.Length == 0 ? "?" : System.IO.Directory.Exists(runDir).ToString()));
-
-            // 初始化失败过：直接带回真实错误，不要再排队。
-            // （旧实现这里不拦，队列里的活儿没人处理，调用方会一直等到超时。）
-            if (_initFailed)
-            {
-                return ScriptResult.Fail("init", "Python 运行时不可用：" + _initError);
-            }
-
             if (request == null || string.IsNullOrWhiteSpace(request.Source))
-            {
                 return ScriptResult.Fail("empty_script", "脚本内容为空。");
-            }
+            if (_wedged)
+                return ScriptResult.Fail("engine_busy", "上一次脚本仍在原生调用中，返回后可继续运行。");
 
-            EnsureEngine();
-
-            // 工作目录：请求里是档案内相对路径，Python 需要真实路径
-            var workingDirectory = "";
-            if (!string.IsNullOrEmpty(request.WorkingDirectory) && _pathResolver != null)
+            await _runLock.WaitAsync(ct).ConfigureAwait(false);
+            bool releaseOnReturn = true;
+            string cancelPath = "";
+            try
             {
-                try { workingDirectory = _pathResolver(request.WorkingDirectory); }
-                catch (Exception) { workingDirectory = ""; }
-            }
+                if (_disposed) return ScriptResult.Fail("disposed", "运行时已释放。");
+                if (_initFailed) return ScriptResult.Fail("init", "Python 运行时不可用：" + _initError);
+                if (!RuntimeDllPresent()) return ScriptResult.Fail("runtime_unavailable", "此安装包没有 Python 运行时。");
 
-            var payload = PyUwpProtocol.BuildPayload(request.Source, workingDirectory);
-
-            var item = new WorkItem
-            {
-                Source = payload,
-                TimeoutMs = Math.Max(1, request.TimeoutSeconds) * 1000
-            };
-
-            _queue.Enqueue(item);
-
-            var timeout = Task.Delay(item.TimeoutMs, ct);
-            var completed = await Task.WhenAny(item.Completion.Task, timeout).ConfigureAwait(false);
-
-            if (completed != item.Completion.Task)
-            {
-                // 超时。引擎线程还在 RunUtf8 里，没法中断 —— 如实标记，不再假装能继续用
-                MarkWedged();
-                _log.Log(LogLevel.Error, "python",
-                    "run#timeout after " + item.TimeoutMs + "ms（引擎线程仍停在原生调用里，已标记 wedge；"
-                    + "若脚本在做文件写入，优先检查工作目录是否可写： " + (runDir.Length == 0 ? "(未解析)" : runDir) + "）");
-                var stopwatchStuck = new ScriptResult
+                var workingDirectory = string.IsNullOrEmpty(request.WorkingDirectory)
+                    ? "" : _pathResolver(request.WorkingDirectory);
+                var packageRoot = _pathResolver(PythonWheelStore.Root);
+                cancelPath = Path.Combine(_localSite, "python-stop-" + Guid.NewGuid().ToString("N"));
+                int timeout = Math.Max(1, request.TimeoutSeconds);
+                var item = new WorkItem
                 {
-                    Ok = false,
-                    TimedOut = true,
-                    ExitCode = 124,
-                    DurationMs = item.TimeoutMs,
-                    StdErr = "执行超时。PyUwp 运行时没有中断接口，引擎线程仍停在这次执行里。"
-                           + "需要重启应用才能再次执行脚本。"
+                    Source = PyUwpProtocol.BuildPayload(request.Source, workingDirectory, timeout,
+                        cancelPath, packageRoot, request.MaxOutputChars)
                 };
-                return stopwatchStuck;
-            }
+                var cancelled = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                using (ct.Register(() => cancelled.TrySetResult(true)))
+                using (var timer = new CancellationTokenSource())
+                {
+                    ct.ThrowIfCancellationRequested();
+                    _queue.Enqueue(item);
+                    EnsureEngine();
+                    var deadline = Task.Delay(TimeSpan.FromSeconds(timeout + 2), timer.Token);
+                    var completed = await Task.WhenAny(item.Completion.Task, cancelled.Task, deadline).ConfigureAwait(false);
+                    timer.Cancel();
+                    if (completed == item.Completion.Task)
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        var result = await item.Completion.Task.ConfigureAwait(false);
+                        ApplyOutputLimits(result, request.MaxOutputChars);
+                        return result;
+                    }
 
-            var result = await item.Completion.Task.ConfigureAwait(false);
-            if (result != null) ApplyOutputLimits(result, request.MaxOutputChars);
-            _log.Log(LogLevel.Info, "python",
-                "run#end ok=" + (result != null && result.Ok) + " exit=" + (result != null ? result.ExitCode : -1)
-                + " ms=" + swRun.ElapsedMilliseconds + " out=" + (result != null && result.StdOut != null ? result.StdOut.Length : 0)
-                + "B err=" + (result != null && result.StdErr != null ? result.StdErr.Length : 0) + "B");
-            return result;
+                    try { File.WriteAllText(cancelPath, ""); }
+                    catch (Exception ex) { _log.Log(LogLevel.Warning, "python", "无法写入停止标记：" + ex.GetType().Name); }
+                    _wedged = true;
+                    releaseOnReturn = false;
+                    var ignored = ReleaseWhenReturnedAsync(item, cancelPath);
+                    ct.ThrowIfCancellationRequested();
+                    return new ScriptResult
+                    {
+                        TimedOut = true,
+                        ExitCode = 124,
+                        DurationMs = timeout * 1000,
+                        StdErr = "Python 执行超时。若脚本正在等待原生调用，引擎会在该调用返回后恢复。"
+                    };
+                }
+            }
+            finally
+            {
+                if (releaseOnReturn)
+                {
+                    DeleteCancelFlag(cancelPath);
+                    _runLock.Release();
+                }
+            }
+        }
+
+        private async Task ReleaseWhenReturnedAsync(WorkItem item, string cancelPath)
+        {
+            try { await item.Completion.Task.ConfigureAwait(false); }
+            finally
+            {
+                DeleteCancelFlag(cancelPath);
+                _wedged = false;
+                _runLock.Release();
+            }
+        }
+
+        private static void DeleteCancelFlag(string path)
+        {
+            if (path.Length == 0) return;
+            try { File.Delete(path); } catch (Exception) { }
         }
 
         private void ApplyOutputLimits(ScriptResult result, int maxChars)
@@ -282,7 +284,8 @@ namespace Yanshuai.Messages.Platform
                 if (!_queue.TryDequeue(500, out item)) continue;
                 if (item == null) break;
 
-                item.Completion.TrySetResult(ExecuteOnEngine(item));
+                try { item.Completion.TrySetResult(ExecuteOnEngine(item)); }
+                catch (Exception ex) { item.Completion.TrySetResult(ScriptResult.Fail("native", ex.Message)); }
             }
 
             try { PyUwpRuntime_Finalize(); }
@@ -424,7 +427,14 @@ namespace Yanshuai.Messages.Platform
                 return ScriptResult.Fail("init", "Python 运行时不可用：" + _initError);
             }
 
+            bool framed = output != null && output.Contains(PyUwpProtocol.Marker);
             PyUwpProtocol.SplitOutput(output, result);
+            if (framed && code == 0)
+            {
+                result.TimedOut = result.ExitCode == 124;
+                if (result.TimedOut && string.IsNullOrEmpty(result.StdErr)) result.StdErr = "Python 执行超时。";
+                return result;
+            }
 
             if (code == 0)
             {
@@ -510,6 +520,7 @@ namespace Yanshuai.Messages.Platform
             _disposed = true;
 
             _queue.Close();
+            DrainWithFailure("Python 运行时已释放。");
 
             var engine = _engine;
             if (engine != null)
@@ -534,7 +545,6 @@ namespace Yanshuai.Messages.Platform
         private sealed class WorkItem
         {
             public string Source;
-            public int TimeoutMs;
             public TaskCompletionSource<ScriptResult> Completion =
                 new TaskCompletionSource<ScriptResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         }

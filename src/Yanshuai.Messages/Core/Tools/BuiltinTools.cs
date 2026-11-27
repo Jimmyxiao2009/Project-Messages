@@ -820,38 +820,9 @@ namespace Yanshuai.Messages.Core
 
             if (!ToolArguments.IsValidJson(args)) args = ToolArguments.RepairTruncated(args);
 
-            var payload = new Newtonsoft.Json.Linq.JObject
-            {
-                ["jsonrpc"] = "2.0",
-                ["id"] = 1,
-                ["method"] = "tools/call",
-                ["params"] = new Newtonsoft.Json.Linq.JObject
-                {
-                    ["name"] = toolName,
-                    ["arguments"] = Newtonsoft.Json.Linq.JToken.Parse(args)
-                }
-            };
-
             try
             {
-                var spec = new HttpRequestSpec
-                {
-                    Method = HttpMethodKind.Post,
-                    Url = server.Url,
-                    Body = payload.ToString(),
-                    TimeoutSeconds = 60
-                };
-                spec.AddHeader("Content-Type", "application/json");
-                spec.AddHeader("Accept", "application/json");
-                if (server.Headers != null)
-                {
-                    foreach (var kv in server.Headers) spec.AddHeader(kv.Key, kv.Value);
-                }
-
-                var response = await context.Http.SendAsync(spec, ct).ConfigureAwait(false);
-                if (!response.IsSuccess) return ToolResult.Failure("MCP 调用失败（HTTP " + response.StatusCode + "）。");
-
-                return ToolResult.Success(TextUtil.Truncate(response.Body, Limits.ToolOutputChars), "MCP 返回");
+                return await new McpClient(context.Http, server).CallAsync(toolName, args, ct).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {
@@ -886,7 +857,7 @@ namespace Yanshuai.Messages.Core
                 sb.Append("- ").Append(server.Name).Append("（").Append(server.Transport).Append("）");
                 if (server.Tools != null && server.Tools.Count > 0)
                 {
-                    sb.Append("：").Append(string.Join("、", server.Tools.ToArray()));
+                    sb.Append("：").Append(string.Join("、", server.Tools.Where(name => !server.DisabledTools.Contains(name)).ToArray()));
                 }
                 sb.Append('\n');
             }

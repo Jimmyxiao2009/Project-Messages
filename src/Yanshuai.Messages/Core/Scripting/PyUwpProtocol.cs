@@ -24,50 +24,69 @@ namespace Yanshuai.Messages.Core
         /// 反斜杠、换行、非 ASCII 字符，都不会破坏包装脚本本身的语法。
         /// 直接字符串插值在这里是行不通的：用户脚本里一个三引号就能把包装炸掉。
         /// </summary>
-        public static string BuildPayload(string userSource, string workingDirectory)
+        public static string BuildPayload(string userSource, string workingDirectory, int timeoutSeconds = 0,
+            string cancelPath = "", string packageRoot = "", int maxOutputChars = 20000)
         {
             var sourceB64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(userSource ?? ""));
             var dirB64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(workingDirectory ?? ""));
 
             var sb = new StringBuilder();
-            sb.Append("import sys, io, os, base64, traceback\n");
+            var cancelB64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(cancelPath ?? ""));
+            var packagesB64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(packageRoot ?? ""));
+            sb.Append("import sys, io, os, base64, traceback, time\n");
             sb.Append("_src = base64.b64decode('").Append(sourceB64).Append("').decode('utf-8')\n");
             sb.Append("_dir = base64.b64decode('").Append(dirB64).Append("').decode('utf-8')\n");
-            sb.Append("if _dir:\n");
-            sb.Append("    try: os.chdir(_dir)\n");
-            sb.Append("    except Exception as _e: sys.stderr.write('无法进入工作目录: %s\\n' % _e)\n");
-            sb.Append("_out = io.StringIO()\n");
-            sb.Append("_err = io.StringIO()\n");
+            sb.Append("_cancel = base64.b64decode('").Append(cancelB64).Append("').decode('utf-8')\n");
+            sb.Append("_packages = base64.b64decode('").Append(packagesB64).Append("').decode('utf-8')\n");
+            sb.Append("_limit = ").Append(Math.Max(1, maxOutputChars).ToString(CultureInfo.InvariantCulture)).Append("\n");
+            sb.Append("class _LimitedOutput(io.StringIO):\n");
+            sb.Append("    def write(self, value):\n");
+            sb.Append("        super().write(value[:max(0, _limit - self.tell())])\n");
+            sb.Append("        return len(value)\n");
+            sb.Append("_out, _err = _LimitedOutput(), _LimitedOutput()\n");
             sb.Append("_code = 0\n");
             sb.Append("_saved_out, _saved_err = sys.stdout, sys.stderr\n");
+            sb.Append("_saved_trace, _saved_path = sys.gettrace(), sys.path[: ]\n");
+            sb.Append("_saved_dir = None\n");
             sb.Append("sys.stdout, sys.stderr = _out, _err\n");
-            // 写入探针：真机上出现过"脚本写文件卡到超时"。在跑用户脚本之前先自己写一个
-            // 临时文件再删掉，把结果放进输出前缀 —— 探针失败时模型和日志都能直接看到
-            // 真实异常（权限？路径？只读目录？），不用再去猜。
-            sb.Append("_probe = 'write-probe:skipped'\n");
-            sb.Append("if _dir:\n");
-            sb.Append("    try:\n");
-            sb.Append("        _pf = os.path.join(_dir, '__chronos_probe__.tmp')\n");
-            sb.Append("        with open(_pf, 'w') as _ph:\n");
-            sb.Append("            _ph.write('ok')\n");
-            sb.Append("        os.remove(_pf)\n");
-            sb.Append("        _probe = 'write-probe:ok cwd=' + _dir\n");
-            sb.Append("    except BaseException as _pe:\n");
-            sb.Append("        _probe = 'write-probe:FAILED cwd=' + _dir + ' err=' + repr(_pe)\n");
+            sb.Append("_deadline = time.monotonic() + ").Append(Math.Max(0, timeoutSeconds).ToString(CultureInfo.InvariantCulture)).Append("\n");
+            sb.Append("_trace_count = 0\n");
+            sb.Append("def _check_stop():\n");
+            sb.Append("    if _cancel and os.path.exists(_cancel): raise SystemExit(130)\n");
+            sb.Append("    if ").Append(timeoutSeconds > 0 ? "True" : "False").Append(" and time.monotonic() >= _deadline: raise SystemExit(124)\n");
+            sb.Append("def _watch(frame, event, arg):\n");
+            sb.Append("    global _trace_count\n");
+            sb.Append("    _trace_count += 1\n");
+            sb.Append("    if _trace_count % 256 == 0: _check_stop()\n");
+            sb.Append("    return _watch\n");
             sb.Append("try:\n");
+            sb.Append("    if _dir:\n");
+            sb.Append("        _saved_dir = os.getcwd()\n");
+            sb.Append("        os.chdir(_dir)\n");
+            sb.Append("    if _packages and os.path.isdir(_packages):\n");
+            sb.Append("        sys.path.extend(_p for _p in (os.path.join(_packages, n) for n in sorted(os.listdir(_packages))) if os.path.isfile(os.path.join(_p, '.installed')))\n");
+            sb.Append("    _check_stop()\n");
+            if (timeoutSeconds > 0 || !string.IsNullOrEmpty(cancelPath))
+                sb.Append("    sys.settrace(_watch)\n");
             sb.Append("    exec(compile(_src, '<script>', 'exec'), {'__name__': '__main__', '__file__': '<script>'})\n");
+            sb.Append("    _check_stop()\n");
             sb.Append("except SystemExit as _e:\n");
-            sb.Append("    _code = _e.code if isinstance(_e.code, int) else 0\n");
+            sb.Append("    _code = _e.code if isinstance(_e.code, int) else (0 if _e.code is None else 1)\n");
+            sb.Append("    if _e.code is not None and not isinstance(_e.code, int): print(_e.code, file=_err)\n");
             sb.Append("except BaseException:\n");
             sb.Append("    traceback.print_exc(file=_err)\n");
             sb.Append("    _code = 1\n");
             sb.Append("finally:\n");
+            sb.Append("    sys.settrace(_saved_trace)\n");
             sb.Append("    sys.stdout, sys.stderr = _saved_out, _saved_err\n");
+            sb.Append("    sys.path[:] = _saved_path\n");
+            sb.Append("    if _saved_dir is not None:\n");
+            sb.Append("        try: os.chdir(_saved_dir)\n");
+            sb.Append("        except OSError as _e: print(_e, file=_err)\n");
             sb.Append("_o = base64.b64encode(_out.getvalue().encode('utf-8', 'replace')).decode('ascii')\n");
             sb.Append("_e2 = base64.b64encode(_err.getvalue().encode('utf-8', 'replace')).decode('ascii')\n");
             // 必须**一次**写完：分两次 write 会在两段之间多出一个空片段，
             // 拆解时下标就整体错一位，stdout 与 stderr 会互换。
-            sb.Append("_saved_out.write(_probe + '\\n')\n");
             sb.Append("_saved_out.write('").Append(Marker).Append("' + _o + '").Append(Marker)
               .Append("' + _e2 + '").Append(Marker).Append("code=' + str(_code) + '").Append(Marker).Append("')\n");
             sb.Append("_saved_out.flush()\n");

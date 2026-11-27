@@ -127,6 +127,7 @@ namespace Yanshuai.Messages.Ui.Pages
                 var messages = Field("上下文消息数（0 不限）", p.Api.ContextMessageSize.ToString());
                 var reasoning = Choice("推理级别", new[] { "auto", "low", "medium", "high" }, p.Api.ReasoningLevel);
                 var stream = Toggle("流式输出", p.Generation.StreamOutput);
+                var toolTurns = Field("工具调用轮次上限", p.Tools.MaxToolTurns.ToString());
                 var template = Field("用户消息模板", p.Generation.MessageTemplate, true);
                 var headers = Field("自定义请求头（JSON）", JsonStore.Serialize(p.Api.CustomHeaders), true);
                 var body = Field("自定义请求体（JSON）", JsonStore.Serialize(p.Api.CustomBody), true);
@@ -140,7 +141,9 @@ namespace Yanshuai.Messages.Ui.Pages
                     p.Api.CustomHeaders = JsonObject<Dictionary<string, string>>(headers);
                     p.Api.CustomBody = JsonObject<Dictionary<string, object>>(body);
                     p.Generation.StreamOutput = stream.IsOn; p.Generation.MessageTemplate = template.Text;
-                    original.Api = p.Api; original.Generation = p.Generation; return Task.CompletedTask;
+                    int maxToolTurns = Int(toolTurns, 1, int.MaxValue);
+                    original.Api = p.Api; original.Generation = p.Generation;
+                    original.Tools.MaxToolTurns = maxToolTurns; return Task.CompletedTask;
                 };
             }
             else if (section == "memory")

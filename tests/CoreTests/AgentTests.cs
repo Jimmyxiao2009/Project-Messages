@@ -142,19 +142,22 @@ namespace Yanshuai.Messages.Tests
             Runner.Add("Agent", "轮次用尽时明确告知用户", delegate
             {
                 var provider = new FakeChatProvider();
-                for (int i = 0; i < 5; i++)
-                {
-                    provider.Responses.Enqueue(ToolCall("c" + i, "echo", "{\"text\":\"x\"}"));
-                }
+                provider.Responses.Enqueue(ToolCall("c1", "echo", "{\"text\":\"first\"}"));
+                provider.Responses.Enqueue(ToolCall("c2", "echo", "{\"text\":\"last\"}"));
+                provider.Responses.Enqueue(new ChatResult { Ok = true, Content = "已整理工具结果" });
 
                 var request = MakeRequest(provider, new List<ITool> { new EchoTool() }, new AgentObserver());
+                request.Profile.Generation.StreamOutput = false;
                 request.Profile.Tools.MaxToolTurns = 2;
 
                 var result = new AgentRunner(NullLogger.Instance).RunAsync(request, CancellationToken.None).Result;
 
-                Check.Equal(AgentOutcome.Completed, result.Outcome, "仍然算完成");
+                Check.Equal(AgentOutcome.LimitReached, result.Outcome, "上限应有独立状态");
                 Check.EqualInt(2, result.Turns, "只跑了两轮");
-                Check.Contains(result.FinalMessage.Content, "连续调用了 2 轮", "告知轮次上限");
+                Check.Contains(result.FinalMessage.Content, "2 轮工具调用上限", "告知轮次上限");
+                Check.Contains(result.FinalMessage.Content, "已整理工具结果", "显示收尾回复");
+                Check.EqualInt(3, provider.Requests.Count, "两轮工具加一次收尾");
+                Check.EqualInt(0, provider.Requests[2].Tools.Count, "收尾时不再提供工具");
             });
 
             Runner.Add("Agent", "provider 报错时落一条失败消息", delegate
