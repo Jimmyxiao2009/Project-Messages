@@ -77,7 +77,7 @@ namespace Yanshuai.Messages.Core
                         TimeoutSeconds = 60, MaxResponseBytes = PythonWheelStore.MaxWheelBytes
                     }, ct).ConfigureAwait(false);
                     bytes = download.BodyBytes;
-                    if (!download.IsSuccess || bytes == null || bytes.LongLength != (long)wheel["size"])
+                    if (!download.IsSuccess || bytes == null || (long)bytes.Length != (long)wheel["size"])
                         return ToolResult.Failure("wheel 下载失败或大小不匹配。");
                     using (var sha = SHA256.Create())
                     {
