@@ -1,0 +1,25 @@
+言枢 Messages 构建交接
+
+目标
+这台机器只有 .NET 10。用 GitHub Actions 构建并验证带有 AlterGate Python 运行时的未签名 ARM32 UWP App。只在测试分支工作，保持 main 原状。本轮范围是构建和验证。
+
+仓库与基线
+仓库 https://github.com/Jimmyxiao2009/Project-Messages
+测试分支 codex/yanshuai-arm-build-check-20261127
+已经验证的源码提交 02b6ae1bbd752406afdf7cdfa17a19f2601dece5
+成功的 GitHub Actions 构建 https://github.com/Jimmyxiao2009/Project-Messages/actions/runs/46041548043
+未签名产物 https://github.com/Jimmyxiao2009/Project-Messages/actions/runs/46041548043/artifacts/15219858694
+
+现有流程 .github/workflows/arm-build.yml 已在 windows-2022 上生成 1.3.17.1 ARM32 .appx，先前的包省略了可选 Python 运行时。本地运行 dotnet run --project tests/CoreTests/CoreTests.csproj -c Release。交接结果为 357/375 通过，剩下 18 项在原基线也失败。请对照基线报告新增失败。
+
+带 Python 的 ARM32 构建
+1. 在 Actions 里下载固定版本 AlterGate v0.1.0.1-20261101 的 PythonTerminal_0.1.0.1_ARM.appx，用同一发布页的 SHA256SUMS 文件校验。
+   https://github.com/MoonlightLabCN/Project-AlterGate/releases/tag/v0.1.0.1-20261101
+2. 从该 .appx 提取根目录的 python-uwp.dll、z.dll 和完整 Lib 目录，保留相对路径。交接时已确认两个 DLL 都是 ARM32，且 Lib 目录存在。复用运行时文件即可，言枢使用自己的 AppxManifest.xml 和签名配置。
+3. 沿用工作流中的 ARM Release 构建参数，并把提取目录作为 /p:PyUwpRuntimeDir=<目录> 传给 MSBuild。
+4. 检查言枢生成的 .appx，确认清单的 ProcessorArchitecture 为 arm，并确认包内确实存在 python-uwp.dll、z.dll 和 Lib 文件。上传通过检查的未签名产物。
+5. 等测试分支的 Actions 运行结束。给出运行链接、产物链接和验证结果。失败时先读日志，修复已定位的构建问题并重试。若仍无法完成，给出具体报错和阻塞点。CI 构建、包内检查及手机侧载与 Python 真机运行分别报告。
+
+代码状态与范围
+已实现 package_install 和 package_list，支持 PyPI 纯 Python wheel 及档案内的 wheel。已用仓库样例及 six==1.17.0 在桌面验证安装和导入。Python 包装层已验证退出码、超时和主动停止。阻塞的原生调用仍需自行返回。
+本次保留其他功能现状。Chronos/TinyCC 的设备端编译、可重定位 .tccmod 持久缓存、CPython 原生扩展导入桥仍待接入。Markdown 格式、长会话全量重建、群聊发送、OpenAI Responses 推理摘要与跨轮推理签名也留待后续。
