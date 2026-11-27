@@ -66,7 +66,7 @@ namespace Yanshuai.Messages.Core
                         var metadata = (await reader.ReadToEndAsync().ConfigureAwait(false)).Split('\n').Select(line => line.Trim()).ToList();
                         if (metadata.Any(line => string.Equals(line, "Root-Is-Purelib: false", StringComparison.OrdinalIgnoreCase)) ||
                             !metadata.Any(line => line.StartsWith("Tag: ", StringComparison.OrdinalIgnoreCase)
-                                && Supports("package-1-" + line.Substring(5))))
+                                && Supports("package-1-" + line.Substring(5) + ".whl")))
                             throw new InvalidDataException("此 wheel 包含原生扩展。");
                     }
 
