@@ -1,25 +1,42 @@
-言枢 Messages 构建交接
-
-目标
-这台机器只有 .NET 10。用 GitHub Actions 构建并验证带有 AlterGate Python 运行时的未签名 ARM32 UWP App。只在测试分支工作，保持 main 原状。本轮范围是构建和验证。
+言枢 Messages 交接
 
 仓库与基线
 仓库 https://github.com/Jimmyxiao2009/Project-Messages
 测试分支 codex/yanshuai-arm-build-check-20261127
-已经验证的源码提交 02b6ae1bbd752406afdf7cdfa17a19f2601dece5
-成功的 GitHub Actions 构建 https://github.com/Jimmyxiao2009/Project-Messages/actions/runs/46041548043
-未签名产物 https://github.com/Jimmyxiao2009/Project-Messages/actions/runs/46041548043/artifacts/15219858694
+已验证构建的提交 b76b99c0b7d412462add079dda121a8f24cd268c
+带 AlterGate Python 的 GitHub Actions 构建 https://github.com/Jimmyxiao2009/Project-Messages/actions/runs/46050058684
+未签名 ARM32 产物 https://github.com/Jimmyxiao2009/Project-Messages/actions/runs/46050058684/artifacts/15224850845
 
-现有流程 .github/workflows/arm-build.yml 已在 windows-2022 上生成 1.3.17.1 ARM32 .appx，先前的包省略了可选 Python 运行时。本地运行 dotnet run --project tests/CoreTests/CoreTests.csproj -c Release。交接结果为 357/375 通过，剩下 18 项在原基线也失败。请对照基线报告新增失败。
+构建与验证
+本地 .NET 10 用于 Core 测试。
+dotnet run --project tests/CoreTests/CoreTests.csproj -c Release
+在 b76b99c 复测为 357/375 通过，18 项失败与交接前基线一致。
 
-带 Python 的 ARM32 构建
-1. 在 Actions 里下载固定版本 AlterGate v0.1.0.1-20261101 的 PythonTerminal_0.1.0.1_ARM.appx，用同一发布页的 SHA256SUMS 文件校验。
-   https://github.com/MoonlightLabCN/Project-AlterGate/releases/tag/v0.1.0.1-20261101
-2. 从该 .appx 提取根目录的 python-uwp.dll、z.dll 和完整 Lib 目录，保留相对路径。交接时已确认两个 DLL 都是 ARM32，且 Lib 目录存在。复用运行时文件即可，言枢使用自己的 AppxManifest.xml 和签名配置。
-3. 沿用工作流中的 ARM Release 构建参数，并把提取目录作为 /p:PyUwpRuntimeDir=<目录> 传给 MSBuild。
-4. 检查言枢生成的 .appx，确认清单的 ProcessorArchitecture 为 arm，并确认包内确实存在 python-uwp.dll、z.dll 和 Lib 文件。上传通过检查的未签名产物。
-5. 等测试分支的 Actions 运行结束。给出运行链接、产物链接和验证结果。失败时先读日志，修复已定位的构建问题并重试。若仍无法完成，给出具体报错和阻塞点。CI 构建、包内检查及手机侧载与 Python 真机运行分别报告。
+UWP 用 .github/workflows/arm-build.yml 在 GitHub Actions 的 windows-2022 上构建。工作流从固定发布取得 PythonTerminal_0.1.0.1_ARM.appx，校验 SHA-256，提取 python-uwp.dll、z.dll 和完整 Lib 目录，再通过 /p:PyUwpRuntimeDir=<目录> 交给 ARM Release 构建。言枢使用自己的清单和签名配置。
+AlterGate 固定发布 https://github.com/MoonlightLabCN/Project-AlterGate/releases/tag/v0.1.0.1-20261101
 
-代码状态与范围
-已实现 package_install 和 package_list，支持 PyPI 纯 Python wheel 及档案内的 wheel。已用仓库样例及 six==1.17.0 在桌面验证安装和导入。Python 包装层已验证退出码、超时和主动停止。阻塞的原生调用仍需自行返回。
-本次保留其他功能现状。Chronos/TinyCC 的设备端编译、可重定位 .tccmod 持久缓存、CPython 原生扩展导入桥仍待接入。Markdown 格式、长会话全量重建、群聊发送、OpenAI Responses 推理摘要与跨轮推理签名也留待后续。
+已下载检查产物。言枢主包为 1.3.17.1、ARM32、未签名。两个 DLL 与 Lib 的 2,026 个文件共 2,028 个，逐文件 SHA-256 与 AlterGate 原包一致。现有 CI 抽查三个标准库文件并检查文件数，完整逐文件比对是本轮额外执行的。未来可将精确比对纳入 CI。发布给手机前仍需签名与侧载。CI 构建、包内检查、手机侧载和实际 Python 运行分别报告。
+
+用户反馈与当前状态
+1. Markdown 支持不全（待修）。当前手写解析器有可复现的缺口。无前导竖线的表格、表格里的转义竖线、引用式链接、行尾两个空格的硬换行，以及围栏代码块中的独立 $$ 都需要测试。源码 Ui/MarkdownBlock.cs。
+2. 长会话滚动与加载慢（待修）。历史分页仍先投影整条会话再截取。刷新会重建时间线。流式长正文仍反复重排整段 Markdown。加载旧历史的锚点也需要保住正在看的消息与像素偏移。用长会话真机检查首屏、向上加载和生成期间滚动。源码 Ui/MainPage.Navigation.cs、Ui/MainPage.xaml.cs、Core/Timeline.cs。
+3. 硬件返回键（部分已改，待真机）。已调整返回路径和旧系统的确认框。分别验证键盘开启、会话返回、附件或详情页、未保存表单、审批和追问。最初的硬件键具体故障尚未真机复现。源码 Ui/MainPage.xaml.cs、Ui/Pages/DetailPage.cs。
+4. 添加图片麻烦，新会话首条发不了附件（代码已改，待真机）。新会话可从输入框选照片或文件，首条消息可以带附件。切换会话时隔离未发送草稿，发送前校验失败保留文字和附件。验证首条仅图片、图文一起发、取消选取、模型拒绝图片、A/B 会话切换。源码 Ui/MainPage.xaml.cs、Ui/MainPage.Navigation.cs、Ui/Pages/FilePages.cs。
+5. 正常关闭后启动总提示上次异常退出（代码已改，待真机）。原逻辑把已捕获异常写入的诊断日志当成退出证据，已去掉该启动判断路径。验证正常关闭重开、后台恢复，并确认真实错误可在诊断页查看。源码 Ui/MainPage.Navigation.cs。
+6. 15 轮工具调用上限（代码已改，待端到端验证）。15 是默认模型请求轮数，同轮可以并行调用多个工具。档案可调上限。到顶后用已有结果发一次不带工具的收尾请求，并标记已达上限。继续需再发消息。现有累计 token 字段还未接到普通聊天预算配置。源码 Core/Agent/AgentRunner.cs、Ui/Pages/ProfilePages.cs。
+7. 每轮 tool call 的推理要等整段结束才出现（已接已收到的增量，待真机）。UI 现在用收到的推理片段更新思考行，Gemini 的 thought 增量已经和正文分开。要用多轮工具调用验证每轮在工具执行前可见、下一轮正确另起，以及完成后和重开会话时的显示。服务端只在结束时发摘要的情况需单独确认。源码 Ui/MainPage.Navigation.cs、Ui/MainPage.xaml.cs、Core/Providers/GeminiProvider.cs。
+8. 总结型推理（部分待修）。OpenAI Responses 的推理摘要仍未接入。当前 OpenAI 兼容解析按 Chat Completions 的 choices/delta 工作。Anthropic 的思考块签名及 Gemini 的 thoughtSignature 续轮回传也待补。分别验证增量、完成结果及带工具结果的下一次请求，避免只验证单轮。源码 Core/Providers。
+9. Python 总超时、停止不了、运行卡（部分已改，待真机）。桌面已验证包装层退出码、超时和主动停止。现有 PyUwp ABI 无法强制中断阻塞的原生调用。真机要测首次初始化、连续短脚本、纯 Python 长循环停止、阻塞调用返回后的下一次执行及运行耗时。源码 Platform/PyUwpScriptRuntime.cs、Core/Scripting/PyUwpProtocol.cs。
+10. 模型要有 pip 类工具（已接纯 Python，待真机）。package_install 可按包名和版本从 PyPI 下载校验，也能装档案里的本地 wheel。package_list 可查看并供 run_python 导入。桌面已用仓库样例和 six==1.17.0 验证安装与导入。依赖逐个安装，原生扩展待接入。源码 Core/Python。
+11. TCC 设备端编译后缓存（待接入）。Chronos 源码有 .tccmod 序列化器和加载器，现成 Studio 路径为桌面交叉编译。言枢需要可随 ARM32 App 部署的设备端编译入口和 CPython 原生扩展导入桥。首次编译应保存可重定位的 .tccmod，跨进程重新映射，不持久化裸地址。缓存键纳入源码、头文件、编译参数、编译器版本及 Python ABI。验收时记录真机首次编译，并确认重启后二次加载不触发编译。
+   https://github.com/MoonlightLabCN/Project-Chronos-Collapse
+   https://github.com/MoonlightLabCN/Project-AlterGate
+
+其他已确认的功能缺口
+- 备份恢复已补被覆盖文件的副本和错误或取消时的回滚。桌面已验证覆盖第一个文件后取消能恢复原内容。尚需真机验证完整恢复。
+- MCP 补了档案绑定与复用协议客户端。并行审批与追问通过 UI 串行呈现。两者仍需真实服务或设备验证。
+- 上次会话恢复和首发覆盖自定义标题已改，待真机确认。群聊发言人选择尚未接入实际发送。
+- 回复提示音、全局记忆总开关、技能模式仍有未接完整的路径。全局搜索仍逐份读取会话 JSON，正文结果不能定位到命中消息。
+
+交接顺序
+先用已构建的带 Python 包完成签名侧载和手机验收。保留测试分支，未确认的功能改动等用户指定下一批再做。后续有代码改动时沿用测试分支上的 Actions，等构建结束并记录运行、产物与验证结果。
