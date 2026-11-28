@@ -162,6 +162,55 @@ jobs:
           Write-Host "Packaged Lib files: $($libFiles.Count), bytes: $libBytes"
           if ($libFiles.Count -lt 1000) { throw "Packaged Lib looks incomplete: only $($libFiles.Count) files." }
 
+          $runtime = $env:PYUWP_RUNTIME_DIR
+          if (!(Test-Path -LiteralPath $runtime -PathType Container)) {
+            throw "PYUWP_RUNTIME_DIR is unavailable: $runtime"
+          }
+          $sourceLib = Join-Path $runtime 'Lib'
+          if (!(Test-Path -LiteralPath $sourceLib -PathType Container)) {
+            throw "Source runtime Lib is unavailable: $sourceLib"
+          }
+
+          $expected = [System.Collections.Generic.List[string]]::new()
+          $expected.Add('python-uwp.dll')
+          $expected.Add('z.dll')
+          foreach ($f in Get-ChildItem -LiteralPath $sourceLib -Recurse -File) {
+            $rel = $f.FullName.Substring($sourceLib.Length + 1)
+            $expected.Add("Lib\$rel")
+          }
+          $expectedSet = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+          foreach ($rel in $expected) { [void]$expectedSet.Add($rel) }
+
+          $missing = [System.Collections.Generic.List[string]]::new()
+          $mismatched = [System.Collections.Generic.List[string]]::new()
+          foreach ($rel in $expected) {
+            $packagedFile = Join-Path $check $rel
+            if (!(Test-Path -LiteralPath $packagedFile -PathType Leaf)) {
+              $missing.Add($rel)
+              continue
+            }
+            $sourceHash = (Get-FileHash -LiteralPath (Join-Path $runtime $rel) -Algorithm SHA256).Hash
+            $packagedHash = (Get-FileHash -LiteralPath $packagedFile -Algorithm SHA256).Hash
+            if ($sourceHash -ne $packagedHash) { $mismatched.Add($rel) }
+          }
+
+          $packagedRuntime = [System.Collections.Generic.List[string]]::new()
+          $packagedRuntime.Add('python-uwp.dll')
+          $packagedRuntime.Add('z.dll')
+          foreach ($f in Get-ChildItem -LiteralPath $lib -Recurse -File) {
+            $rel = $f.FullName.Substring($lib.Length + 1)
+            $packagedRuntime.Add("Lib\$rel")
+          }
+          $extra = @($packagedRuntime | Where-Object { -not $expectedSet.Contains($_) })
+
+          Write-Host "Runtime files compared: $($expected.Count); missing: $($missing.Count); extra: $($extra.Count); hash mismatches: $($mismatched.Count)"
+          if ($missing.Count -or $extra.Count -or $mismatched.Count) {
+            $firstMissing = if ($missing.Count) { $missing[0] } else { '-' }
+            $firstExtra = if ($extra.Count) { $extra[0] } else { '-' }
+            $firstMismatch = if ($mismatched.Count) { $mismatched[0] } else { '-' }
+            throw "Runtime payload differs from AlterGate source. missing=$($missing.Count) extra=$($extra.Count) mismatched=$($mismatched.Count); firstMissing=$firstMissing; firstExtra=$firstExtra; firstMismatch=$firstMismatch"
+          }
+
           @(
             "### ARM32 package verification",
             "",
@@ -171,6 +220,7 @@ jobs:
             "| python-uwp.dll (root, ARM32) | present |",
             "| z.dll (root, ARM32) | present |",
             "| Lib (root) | $($libFiles.Count) files, $libBytes bytes |",
+            "| Runtime SHA-256 vs AlterGate | $($expected.Count)/$($expected.Count) match |",
             "| Package size | $($appx.Length) bytes |"
           ) | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
 
