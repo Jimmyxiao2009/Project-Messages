@@ -3,19 +3,21 @@
 仓库与基线
 仓库 https://github.com/Jimmyxiao2009/Project-Messages
 测试分支 codex/yanshuai-arm-build-check-20261127
-已验证构建的提交 b76b99c0b7d412462add079dda121a8f24cd268c
-带 AlterGate Python 的 GitHub Actions 构建 https://github.com/Jimmyxiao2009/Project-Messages/actions/runs/46050058684
-未签名 ARM32 产物 https://github.com/Jimmyxiao2009/Project-Messages/actions/runs/46050058684/artifacts/15224850845
+已验证构建的提交 2c351dfe1d742cb683f98e83e3f535197060d906（源码 02b6ae1）
+带 AlterGate Python 的 GitHub Actions 构建 https://github.com/Jimmyxiao2009/Project-Messages/actions/runs/46107198222
+未签名 ARM32 产物 https://github.com/Jimmyxiao2009/Project-Messages/actions/runs/46107198222/artifacts/15248236288
 
 构建与验证
 本地 .NET 10 用于 Core 测试。
 dotnet run --project tests/CoreTests/CoreTests.csproj -c Release
-在 b76b99c 复测为 357/375 通过，18 项失败与交接前基线一致。
+在源码提交 02b6ae1 复测为 357/375 通过，18 项失败与交接前基线一致（b76b99c、2c351df 只改工作流，不改 Core）。
+注意：本机若存在环境变量 Version=V3.6.0.0（或 Ice-Version），MSBuild 会把它当项目版本，NuGet 报 MSB4181，真实原因是 obj/project.assets.json 里的 NU1105；运行前在当前进程执行 Remove-Item Env:Version,Env:Ice-Version 即可，不要改系统环境。
 
 UWP 用 .github/workflows/arm-build.yml 在 GitHub Actions 的 windows-2022 上构建。工作流从固定发布取得 PythonTerminal_0.1.0.1_ARM.appx，校验 SHA-256，提取 python-uwp.dll、z.dll 和完整 Lib 目录，再通过 /p:PyUwpRuntimeDir=<目录> 交给 ARM Release 构建。言枢使用自己的清单和签名配置。
 AlterGate 固定发布 https://github.com/MoonlightLabCN/Project-AlterGate/releases/tag/v0.1.0.1-20261101
+包检查会解包产物，按相对路径逐文件比对 python-uwp.dll、z.dll 和 Lib 下的 2,028 个运行时文件，缺失、多余或哈希不一致都会让构建失败。
 
-已下载检查产物。言枢主包为 1.3.17.1、ARM32、未签名。两个 DLL 与 Lib 的 2,026 个文件共 2,028 个，逐文件 SHA-256 与 AlterGate 原包一致。现有 CI 抽查三个标准库文件并检查文件数，完整逐文件比对是本轮额外执行的。未来可将精确比对纳入 CI。发布给手机前仍需签名与侧载。CI 构建、包内检查、手机侧载和实际 Python 运行分别报告。
+已下载检查产物。言枢主包为 1.3.17.1、ARM32、未签名，15,058,156 字节，SHA-256 E99368FA15AABFE0E92815CE4E793292CD7D2D382D1C45E7AA8E941A44B5E93D。两个 DLL 与 Lib 的 2,026 个文件共 2,028 个，CI 逐文件 SHA-256 比对结果为缺失 0、多余 0、哈希不一致 0。产物目录另含 Dependencies 框架包，主应用包为 ARM32。发布给手机前仍需签名与侧载。CI 构建、包内检查、手机侧载和实际 Python 运行分别报告。
 
 用户反馈与当前状态
 1. Markdown 支持不全（待修）。当前手写解析器有可复现的缺口。无前导竖线的表格、表格里的转义竖线、引用式链接、行尾两个空格的硬换行，以及围栏代码块中的独立 $$ 都需要测试。源码 Ui/MarkdownBlock.cs。
