@@ -43,6 +43,11 @@
       <Type Name="Yanshuai.Messages.Core.RegexTransform" Dynamic="Required All" />
       <Type Name="Yanshuai.Messages.Core.GlobalSettings" Dynamic="Required All" />
       <Type Name="Yanshuai.Messages.Core.SearchSettings" Dynamic="Required All" />
+      <Type Name="Yanshuai.Messages.Core.MegaSettings" Dynamic="Required All" />
+      <Type Name="Yanshuai.Messages.Core.MegaUserInfo" Dynamic="Required All" />
+      <Type Name="Yanshuai.Messages.Core.MegaPendingAuthorization" Dynamic="Required All" />
+      <Type Name="Yanshuai.Messages.Core.MegaTokenResponse" Dynamic="Required All" />
+      <Type Name="Yanshuai.Messages.Core.MegaTokenPayload" Dynamic="Required All" />
       <!-- 副手模型 / 朗读模型的引用，存在 GlobalSettings 里 -->
       <Type Name="Yanshuai.Messages.Core.ModelRef" Dynamic="Required All" />
       <Type Name="Yanshuai.Messages.Core.McpServerConfig" Dynamic="Required All" />

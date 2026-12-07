@@ -42,6 +42,7 @@ namespace Yanshuai.Messages.Tests
             Feature9Tests.Register();
             ManagementTests.Register();
             PythonPackageTests.Register();
+            MegaAccountTests.Register();
             ProviderModelTests.Register();
             Feature10Tests.Register();
 
@@ -922,6 +923,7 @@ namespace Yanshuai.Messages.Tests
             {
                 Check.True(SensitiveTools.IsSensitive("write_file"), "写文件敏感");
                 Check.True(SensitiveTools.IsSensitive("send_sms"), "发短信敏感");
+                Check.True(SensitiveTools.IsSensitive("package_install"), "安装 Python 包敏感");
                 Check.False(SensitiveTools.IsSensitive("read_file"), "读文件不敏感");
                 Check.False(SensitiveTools.IsSensitive("web_search"), "搜索不敏感");
             });
@@ -955,13 +957,13 @@ namespace Yanshuai.Messages.Tests
                 service.LoadAsync().Wait();
 
                 var ui = new FakeInteraction { ApproveResult = true };
-                var request = PermissionService.BuildRequest("write_file", "write_file:notes.md", "{\"path\":\"notes.md\"}");
+                var request = PermissionService.BuildRequest("send_sms", "send_sms:10086", "{\"number\":\"10086\",\"message\":\"hi\"}");
 
-                var first = service.CheckAsync("write_file", "write_file:notes.md", request, ui, CancellationToken.None).Result;
+                var first = service.CheckAsync("send_sms", "send_sms:10086", request, ui, CancellationToken.None).Result;
                 Check.True(first == null, "批准后放行");
                 Check.EqualInt(1, ui.ConfirmCalls, "弹了一次");
 
-                var second = service.CheckAsync("write_file", "write_file:notes.md", request, ui, CancellationToken.None).Result;
+                var second = service.CheckAsync("send_sms", "send_sms:10086", request, ui, CancellationToken.None).Result;
                 Check.True(second == null, "仍然放行");
                 Check.EqualInt(1, ui.ConfirmCalls, "第二次不再弹框");
 

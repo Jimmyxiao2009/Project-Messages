@@ -118,6 +118,7 @@ namespace Yanshuai.Messages.Core
         [JsonProperty("onboardingComplete")] public bool OnboardingComplete { get; set; }
         [JsonProperty("authorizedFolders")] public List<AuthorizedFolder> AuthorizedFolders { get; set; } = new List<AuthorizedFolder>();
         [JsonProperty("lastSeenCrash")] public long LastSeenCrash { get; set; }
+        [JsonProperty("mega")] public MegaSettings Mega { get; set; } = new MegaSettings();
         public GlobalSettings()
         {
             Search = new SearchSettings();
@@ -133,6 +134,7 @@ namespace Yanshuai.Messages.Core
             if (Search == null) Search = new SearchSettings();
             if (AssistantModel == null) AssistantModel = new ModelRef();
             if (SpeechModel == null) SpeechModel = new ModelRef();
+            if (Mega == null) Mega = new MegaSettings();
             if (string.IsNullOrEmpty(SpeechEngine)) SpeechEngine = SpeechEngines.System;
             if (SpeechModelVoice == null) SpeechModelVoice = "";
             if (Search.MaxResults <= 0) Search.MaxResults = 5;

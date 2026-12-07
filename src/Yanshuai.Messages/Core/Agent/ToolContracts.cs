@@ -159,19 +159,26 @@ namespace Yanshuai.Messages.Core
         /// 按档案的工具开关过滤出本次可用的工具。
         /// ToolsEnabled 为假 → 一个都不用（走纯流式对话）；
         /// Enabled 列表为空 → 用全部默认工具（这是新建档案的友好默认）；
-        /// run_python 额外受 ScriptEnabled 门控 —— 即使被显式列进 Enabled 也不放行，
-        /// 免得"打开脚本开关"这个动作被绕过。
-        /// </summary>
-        /// <summary>
-        /// 取本次可用的工具。**全部常开且不可逐项修改** —— 能不能真执行由
-        /// 对话页的三档权限（PermissionService.Level）在执行时把关：
-        /// 仅可查看 / 工作区内修改 / 完全访问。
-        /// 早期版本在这里按档案开关过滤，结果是"工具莫名全灭"最常见的根因，
-        /// 且用户根本找不到开关，已移除。
+        /// run_python 与 Python 包管理额外受 ScriptEnabled 门控 —— 即使被显式列进
+        /// Enabled 也不放行，免得"打开脚本开关"这个动作被绕过。
         /// </summary>
         public List<ITool> Resolve(Profile profile)
         {
-            var result = new List<ITool>(_tools.Values);
+            var result = new List<ITool>();
+            if (profile == null || !profile.Tools.ToolsEnabled) return result;
+
+            var enabled = new HashSet<string>(profile.Tools.Enabled ?? new List<string>(), StringComparer.Ordinal);
+            foreach (var tool in _tools.Values)
+            {
+                if (enabled.Count > 0 && !enabled.Contains(tool.Name)) continue;
+                if (!profile.Tools.ScriptEnabled &&
+                    (string.Equals(tool.Name, "run_python", StringComparison.Ordinal) ||
+                     string.Equals(tool.Name, "package_install", StringComparison.Ordinal) ||
+                     string.Equals(tool.Name, "package_list", StringComparison.Ordinal)))
+                    continue;
+                result.Add(tool);
+            }
+
             result.Sort(delegate (ITool a, ITool b)
             {
                 return string.CompareOrdinal(a.Name, b.Name);

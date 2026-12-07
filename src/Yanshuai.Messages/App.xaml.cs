@@ -5,6 +5,7 @@
 
 using System;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using Windows.ApplicationModel;
 using Windows.ApplicationModel.Activation;
@@ -55,6 +56,44 @@ namespace Yanshuai.Messages
         {
             Platform.StartupTrace.Mark("OnLaunched");
             var ignored = StartAsync(e);
+        }
+
+        protected override void OnActivated(IActivatedEventArgs args)
+        {
+            if (args.Kind == ActivationKind.Protocol)
+            {
+                var ignored = HandleProtocolActivationAsync((ProtocolActivatedEventArgs)args);
+                return;
+            }
+            base.OnActivated(args);
+        }
+
+        private async Task HandleProtocolActivationAsync(ProtocolActivatedEventArgs args)
+        {
+            try
+            {
+                if (AppServices.Current == null) await StartAsync(null).ConfigureAwait(true);
+                else Window.Current.Activate();
+
+                var client = AppServices.Current.CreateMegaAccountClient();
+                await client.CompleteAuthorizationAsync(args.Uri, CancellationToken.None).ConfigureAwait(true);
+                await new ContentDialog
+                {
+                    Title = "Mega 授权",
+                    Content = "Mega 账号已连接。令牌只保存在本机凭据库中。",
+                    CloseButtonText = "好"
+                }.ShowAsync();
+            }
+            catch (Exception ex)
+            {
+                Platform.StartupTrace.Fail("Mega protocol activation", ex);
+                await new ContentDialog
+                {
+                    Title = "Mega 授权未完成",
+                    Content = ex.Message,
+                    CloseButtonText = "关闭"
+                }.ShowAsync();
+            }
         }
 
         private async Task StartAsync(LaunchActivatedEventArgs e)

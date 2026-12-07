@@ -298,6 +298,9 @@
         <PivotItem Header="我的">
           <ScrollViewer>
             <StackPanel Padding="0,0,0,24">
+              <TextBlock Text="互联" Style="{StaticResource SectionLabel}" Margin="12,6,12,6" />
+              <ui:SettingRow x:Name="MegaAccountRow" Glyph="&#xE774;" Title="Mega 账号与分享" Subtitle="默认关闭 · 不上传 AI 数据" Tag="mega" Click="PageLink_Click" />
+
               <TextBlock Text="模型与能力" Style="{StaticResource SectionLabel}" Margin="12,6,12,6" />
               <ui:SettingRow x:Name="ModelsRow" Glyph="&#xE945;" Title="模型" Tag="models" Click="PageLink_Click" />
               <ui:SettingRow x:Name="ApiProfilesRow" Glyph="&#xE774;" Title="Provider" Click="ApiProfiles_Click" />

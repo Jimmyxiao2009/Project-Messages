@@ -64,6 +64,7 @@
   <DataTemplate x:Key="PageType_InteractionPage"><pages:InteractionPage /></DataTemplate>
   <DataTemplate x:Key="PageType_McpSchemaPage"><pages:McpSchemaPage /></DataTemplate>
   <DataTemplate x:Key="PageType_McpToolsPage"><pages:McpToolsPage /></DataTemplate>
+  <DataTemplate x:Key="PageType_MegaAccountPage"><pages:MegaAccountPage /></DataTemplate>
   <DataTemplate x:Key="PageType_MemoryEditorPage"><pages:MemoryEditorPage /></DataTemplate>
   <DataTemplate x:Key="PageType_MemoryMaintenancePage"><pages:MemoryMaintenancePage /></DataTemplate>
   <DataTemplate x:Key="PageType_MemoryPage"><pages:MemoryPage /></DataTemplate>

@@ -195,6 +195,10 @@ namespace Yanshuai.Messages.Ui
                 : apiCount.ToString(CultureInfo.InvariantCulture) + " 个 · 地址、密钥和模型列表";
             SpeechRow.Subtitle = Pages.ModelRoles.Speech(_services.Workspace);
 
+            MegaAccountRow.Subtitle = settings.Mega.Enabled
+                ? "已启用 · 独立授权，不上传 AI 数据"
+                : "默认关闭 · 不上传 AI 数据";
+
             SearchRow.Subtitle = settings.Search.Provider + " · 结果深度 " +
                 (settings.Search.Depth <= 0 ? "不限" : settings.Search.Depth.ToString(CultureInfo.InvariantCulture) + " 字");
 

@@ -70,6 +70,24 @@ namespace Yanshuai.Messages.Tests
         }
     }
 
+    /// <summary>敏感回显工具，用来验证审批通过后才真正执行。</summary>
+    public sealed class SensitiveEchoTool : ToolBase
+    {
+        public int Calls;
+
+        public override string Name { get { return "read_image"; } }
+        public override string Description { get { return "测试用敏感回显工具"; } }
+        public override ToolGroup Group { get { return ToolGroup.Files; } }
+
+        protected override void DescribeParams(ToolSchema schema) { }
+
+        public override Task<ToolResult> InvokeAsync(string argumentsJson, ToolContext context, CancellationToken ct)
+        {
+            Calls++;
+            return Task.FromResult(ToolResult.Success("敏感工具已执行"));
+        }
+    }
+
     /// <summary>返回图片标记的工具，验证图片消息的插入。</summary>
     public sealed class ImageTool : ToolBase
     {
@@ -203,6 +221,7 @@ namespace Yanshuai.Messages.Tests
                 };
 
                 var request = MakeRequest(provider, new List<ITool>(), observer);
+                request.Profile.Generation.StreamOutput = true;
                 var result = new AgentRunner(NullLogger.Instance).RunAsync(request, CancellationToken.None).Result;
 
                 Check.Equal(AgentOutcome.Completed, result.Outcome, "完成");
@@ -229,16 +248,18 @@ namespace Yanshuai.Messages.Tests
             Runner.Add("Agent", "敏感工具被拒绝时把拒绝说明回给模型", delegate
             {
                 var provider = new FakeChatProvider();
-                provider.Responses.Enqueue(ToolCall("c1", "write_file", "{\"path\":\"a.md\",\"content\":\"x\"}"));
+                provider.Responses.Enqueue(ToolCall("c1", "read_image", "{\"path\":\"a.png\"}"));
                 provider.Responses.Enqueue(new ChatResult { Ok = true, Content = "那我换个方式" });
 
                 var ui = new FakeInteraction { ApproveResult = false };
-                var request = MakeRequest(provider, new List<ITool> { new FileWriteTool() }, new AgentObserver());
+                var sensitive = new SensitiveEchoTool();
+                var request = MakeRequest(provider, new List<ITool> { sensitive }, new AgentObserver());
                 request.Interaction = ui;
 
                 new AgentRunner(NullLogger.Instance).RunAsync(request, CancellationToken.None).Wait();
 
                 Check.EqualInt(1, ui.ConfirmCalls, "弹了一次审批");
+                Check.EqualInt(0, sensitive.Calls, "被拒绝后没有执行");
                 var toolMessage = request.Conversation.Messages[2];
                 Check.True(toolMessage.Failed, "工具结果标记失败");
                 Check.Contains(toolMessage.Content, "拒绝", "回给模型的是拒绝说明");
@@ -247,19 +268,18 @@ namespace Yanshuai.Messages.Tests
             Runner.Add("Agent", "批准后敏感工具真正执行", delegate
             {
                 var provider = new FakeChatProvider();
-                provider.Responses.Enqueue(ToolCall("c1", "write_file", "{\"path\":\"a.md\",\"content\":\"写入内容\"}"));
-                provider.Responses.Enqueue(new ChatResult { Ok = true, Content = "写好了" });
+                provider.Responses.Enqueue(ToolCall("c1", "read_image", "{\"path\":\"a.png\"}"));
+                provider.Responses.Enqueue(new ChatResult { Ok = true, Content = "读好了" });
 
-                var store = new InMemoryFileStore();
                 var ui = new FakeInteraction { ApproveResult = true };
-                var request = MakeRequest(provider, new List<ITool> { new FileWriteTool() }, new AgentObserver());
+                var sensitive = new SensitiveEchoTool();
+                var request = MakeRequest(provider, new List<ITool> { sensitive }, new AgentObserver());
                 request.Interaction = ui;
-                request.Tools.Store = store;
 
                 new AgentRunner(NullLogger.Instance).RunAsync(request, CancellationToken.None).Wait();
 
                 Check.EqualInt(1, ui.ConfirmCalls, "弹了一次");
-                Check.Equal("写入内容", store.Peek("test/files/a.md"), "文件真的写了");
+                Check.EqualInt(1, sensitive.Calls, "批准后真正执行");
                 Check.False(request.Conversation.Messages[2].Failed, "工具成功");
             });
 
@@ -332,6 +352,7 @@ namespace Yanshuai.Messages.Tests
             FakeChatProvider provider, List<ITool> tools, AgentObserver observer)
         {
             var profile = new Profile { Name = "测试档案", Slug = "test" };
+            profile.Generation.StreamOutput = false;
             var conversation = new Conversation { ProfileId = profile.Id };
             conversation.Messages.Add(new Message { Role = MessageRole.User, Content = "你好" });
 
