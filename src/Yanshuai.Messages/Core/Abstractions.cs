@@ -107,6 +107,7 @@ namespace Yanshuai.Messages.Core
 
         /// <summary>响应是二进制（如音频）。成功时内容放在 HttpResponseSpec.BodyBytes，Body 为空。</summary>
         public bool ExpectBinary { get; set; }
+        public int MaxResponseBytes { get; set; }
 
         public HttpRequestSpec()
         {

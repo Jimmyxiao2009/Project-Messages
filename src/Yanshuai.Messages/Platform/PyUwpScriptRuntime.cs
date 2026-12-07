@@ -172,7 +172,8 @@ namespace Yanshuai.Messages.Platform
                 catch (Exception) { workingDirectory = ""; }
             }
 
-            var payload = PyUwpProtocol.BuildPayload(request.Source, workingDirectory);
+            var packageRoot = _pathResolver != null ? _pathResolver(PythonWheelStore.Root) : "";
+            var payload = PyUwpProtocol.BuildPayload(request.Source, workingDirectory, packageRoot);
 
             var item = new WorkItem
             {

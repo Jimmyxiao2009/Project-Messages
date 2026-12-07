@@ -10,8 +10,6 @@ using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 
-using Yanshuai.Messages.Core.Packages;
-
 namespace Yanshuai.Messages.Core
 {
     public sealed class ToolResult
@@ -76,6 +74,7 @@ namespace Yanshuai.Messages.Core
 
         /// <summary>脚本运行时（桌面是桩，真机是 PyUwp）。为空则 run_python 不可用。</summary>
         public IScriptRuntime ScriptRuntime { get; set; }
+        public PythonWheelStore PythonPackages { get; set; }
 
         /// <summary>脚本可调用的宿主能力。</summary>
         public IScriptHostBridge ScriptHost { get; set; }
@@ -213,12 +212,8 @@ namespace Yanshuai.Messages.Core
             registry.Register(new MediaTool());
             registry.Register(new ReadImageTool());
             registry.Register(new RunPythonTool());
-
-            // Chronos 本地包（pip 风格：list / run / install / uninstall）
-            registry.Register(new PackageListTool());
-            registry.Register(new RunModuleTool());
-            registry.Register(new PackageInstallTool());
-            registry.Register(new PackageUninstallTool());
+            registry.Register(new PythonPackageInstallTool());
+            registry.Register(new PythonPackageListTool());
             return registry;
         }
     }

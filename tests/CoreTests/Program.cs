@@ -41,6 +41,7 @@ namespace Yanshuai.Messages.Tests
             Feature8Tests.Register();
             Feature9Tests.Register();
             ManagementTests.Register();
+            PythonPackageTests.Register();
             ProviderModelTests.Register();
             Feature10Tests.Register();
 

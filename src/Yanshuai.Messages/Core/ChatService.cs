@@ -578,6 +578,7 @@ namespace Yanshuai.Messages.Core
                 // 工具层还要再查一次 ScriptEnabled —— 两道门都过才真的执行，
                 // 因为 Resolve() 只影响工具清单，改档案后清单可能还没刷新。
                 ScriptRuntime = ScriptRuntime,
+                PythonPackages = new PythonWheelStore(_store),
                 ScriptHost = ScriptHost ?? NoScriptHostBridge.Instance,
                 Interaction = _interaction,
                 ScriptEnabled = Profile != null && Profile.Tools.ScriptEnabled

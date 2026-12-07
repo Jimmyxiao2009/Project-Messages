@@ -107,36 +107,48 @@ namespace Yanshuai.Messages.Core
             {
                 try
                 {
-                    var response = await client.SendAsync(message, linked.Token).ConfigureAwait(false);
-                    var contentType = response.Content.Headers.ContentType != null
-                        ? response.Content.Headers.ContentType.MediaType
-                        : "";
+                    int limit = request != null ? request.MaxResponseBytes : 0;
+                    var completion = limit > 0 ? HttpCompletionOption.ResponseHeadersRead : HttpCompletionOption.ResponseContentRead;
+                    using (var response = await client.SendAsync(message, completion, linked.Token).ConfigureAwait(false))
+                    {
+                        var contentType = response.Content.Headers.ContentType?.MediaType ?? "";
+                        bool textual = contentType.StartsWith("text/", StringComparison.OrdinalIgnoreCase)
+                            || contentType.IndexOf("json", StringComparison.OrdinalIgnoreCase) >= 0;
+                        bool binary = request != null && request.ExpectBinary && response.IsSuccessStatusCode && !textual;
+                        byte[] bytes = null;
+                        string body = "";
+                        if (limit > 0)
+                        {
+                            if (response.Content.Headers.ContentLength > limit)
+                                throw new InvalidDataException("响应超过大小限制。");
+                            using (var input = await response.Content.ReadAsStreamAsync().ConfigureAwait(false))
+                            using (var output = new MemoryStream())
+                            {
+                                var buffer = new byte[81920];
+                                int count;
+                                while ((count = await input.ReadAsync(buffer, 0, buffer.Length, linked.Token).ConfigureAwait(false)) != 0)
+                                {
+                                    if (output.Length + count > limit) throw new InvalidDataException("响应超过大小限制。");
+                                    output.Write(buffer, 0, count);
+                                }
+                                if (binary) bytes = output.ToArray();
+                                else body = System.Text.Encoding.UTF8.GetString(output.ToArray()).TrimStart('\uFEFF');
+                            }
+                        }
+                        else if (binary) bytes = await response.Content.ReadAsByteArrayAsync().ConfigureAwait(false);
+                        else body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
 
-                    string body;
-                    byte[] bytes = null;
-                    bool textual = contentType.StartsWith("text/", StringComparison.OrdinalIgnoreCase)
-                        || contentType.IndexOf("json", StringComparison.OrdinalIgnoreCase) >= 0;
-                    // 二进制只在成功且不是文本时保留；出错时服务端回的是 JSON / 文本，照常读成字符串给调用方报错
-                    if (request != null && request.ExpectBinary && response.IsSuccessStatusCode && !textual)
-                    {
-                        bytes = await response.Content.ReadAsByteArrayAsync().ConfigureAwait(false);
-                        body = "";
+                        var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                        foreach (var header in response.Headers) headers[header.Key] = string.Join(", ", header.Value);
+                        return new HttpResponseSpec
+                        {
+                            StatusCode = (int)response.StatusCode,
+                            Body = body,
+                            BodyBytes = bytes,
+                            ContentType = contentType,
+                            Headers = headers
+                        };
                     }
-                    else
-                    {
-                        body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
-                    }
-
-                    var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-                    foreach (var header in response.Headers) headers[header.Key] = string.Join(", ", header.Value);
-                    return new HttpResponseSpec
-                    {
-                        StatusCode = (int)response.StatusCode,
-                        Body = body,
-                        BodyBytes = bytes,
-                        ContentType = contentType,
-                        Headers = headers
-                    };
                 }
                 catch (OperationCanceledException) when (!ct.IsCancellationRequested)
                 {

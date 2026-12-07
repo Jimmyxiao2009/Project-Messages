@@ -24,15 +24,17 @@ namespace Yanshuai.Messages.Core
         /// 反斜杠、换行、非 ASCII 字符，都不会破坏包装脚本本身的语法。
         /// 直接字符串插值在这里是行不通的：用户脚本里一个三引号就能把包装炸掉。
         /// </summary>
-        public static string BuildPayload(string userSource, string workingDirectory)
+        public static string BuildPayload(string userSource, string workingDirectory, string packageRoot = "")
         {
             var sourceB64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(userSource ?? ""));
             var dirB64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(workingDirectory ?? ""));
+            var packagesB64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(packageRoot ?? ""));
 
             var sb = new StringBuilder();
             sb.Append("import sys, io, os, base64, traceback\n");
             sb.Append("_src = base64.b64decode('").Append(sourceB64).Append("').decode('utf-8')\n");
             sb.Append("_dir = base64.b64decode('").Append(dirB64).Append("').decode('utf-8')\n");
+            sb.Append("_packages = base64.b64decode('").Append(packagesB64).Append("').decode('utf-8')\n");
             sb.Append("if _dir:\n");
             sb.Append("    try: os.chdir(_dir)\n");
             sb.Append("    except Exception as _e: sys.stderr.write('无法进入工作目录: %s\\n' % _e)\n");
@@ -55,6 +57,8 @@ namespace Yanshuai.Messages.Core
             sb.Append("    except BaseException as _pe:\n");
             sb.Append("        _probe = 'write-probe:FAILED cwd=' + _dir + ' err=' + repr(_pe)\n");
             sb.Append("try:\n");
+            sb.Append("    if _packages and os.path.isdir(_packages):\n");
+            sb.Append("        sys.path.extend(_p for _p in (os.path.join(_packages, n) for n in sorted(os.listdir(_packages))) if os.path.isfile(os.path.join(_p, '.installed')))\n");
             sb.Append("    exec(compile(_src, '<script>', 'exec'), {'__name__': '__main__', '__file__': '<script>'})\n");
             sb.Append("except SystemExit as _e:\n");
             sb.Append("    _code = _e.code if isinstance(_e.code, int) else 0\n");
