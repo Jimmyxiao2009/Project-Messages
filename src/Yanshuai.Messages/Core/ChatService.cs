@@ -70,6 +70,8 @@ namespace Yanshuai.Messages.Core
         public MemoryService Memory { get; private set; }
         public RunState State { get; private set; }
         public bool IsDraft { get; private set; }
+        private string _openedProfileId = "";
+        private string _openedConversationId = "";
 
         public string ProfileSlug { get { return Profile != null ? Profile.Slug : ""; } }
 
@@ -80,13 +82,29 @@ namespace Yanshuai.Messages.Core
         public IScriptHostBridge ScriptHost { get; set; }
 
         /// <summary>
-        /// 本次会话的权限档位（对话页快捷权限设置改这里）。不落盘，
-        /// 打开档案/会话时按档案的 FullTrust 默认值复位。
+        /// 当前会话权限档位。会话覆盖持久化在 Conversation；档案默认只影响未覆盖的会话。
         /// </summary>
         public ToolPermissionLevel PermissionLevel
         {
-            get { return _workspace.Permissions != null ? _workspace.Permissions.Level : ToolPermissionLevel.WorkspaceWrite; }
-            set { if (_workspace.Permissions != null) _workspace.Permissions.Level = value; }
+            get
+            {
+                if (Conversation != null && Conversation.PermissionOverride.HasValue) return Conversation.PermissionOverride.Value;
+                return _workspace.Permissions != null ? _workspace.Permissions.Level : ToolPermissionLevel.WorkspaceWrite;
+            }
+            set
+            {
+                if (Conversation != null)
+                {
+                    Conversation.PermissionOverride = value;
+                    return;
+                }
+                if (_workspace.Permissions != null) _workspace.Permissions.Level = value;
+            }
+        }
+
+        public string PermissionScope
+        {
+            get { return (Profile != null ? Profile.Id : "") + ":" + (Conversation != null ? Conversation.Id : ""); }
         }
 
         /// <summary>按档案默认值复位权限档位。进入档案/会话时调用。</summary>
@@ -115,14 +133,18 @@ namespace Yanshuai.Messages.Core
             if (profile == null) return false;
             profile.Repair();
 
+            bool profileChanged = !string.Equals(_openedProfileId, profile.Id, StringComparison.Ordinal);
             Profile = profile;
+            _openedProfileId = profile.Id;
             Api = _workspace.ApiProfiles.Resolve(profile.Api.ProfileId);
 
             Memory = new MemoryService(_store, _log, _clock, _embedder);
+            bool useGlobal = _workspace.Settings.GlobalMemoryEnabled && profile.Memory.UseGlobal;
+            Memory.Configure(profile.Memory, useGlobal);
             await Memory.LoadAsync(profile.Slug).ConfigureAwait(false);
-            if (profile.Memory.UseGlobal) await Memory.LoadGlobalAsync(true).ConfigureAwait(false);
+            if (useGlobal) await Memory.LoadGlobalAsync(true).ConfigureAwait(false);
 
-            ResetPermissionLevel();
+            if (profileChanged) ResetPermissionLevel();
             State = RunState.Idle;
             return true;
         }
@@ -132,8 +154,10 @@ namespace Yanshuai.Messages.Core
             if (conversation == null || Profile == null) return false;
             conversation.Repair();
             IsDraft = !await _store.ExistsAsync(WorkspaceLayout.ConversationFile(Profile.Slug, conversation.Id)).ConfigureAwait(false);
+            bool conversationChanged = !string.Equals(_openedConversationId, conversation.Id, StringComparison.Ordinal);
             Conversation = conversation;
-            ResetPermissionLevel();
+            _openedConversationId = conversation.Id;
+            if (conversationChanged) ResetPermissionLevel();
             State = RunState.Idle;
 
             // 轮次编号接上历史：日志里的 turn 要和用户看到的"第几轮"对得上，
@@ -169,6 +193,8 @@ namespace Yanshuai.Messages.Core
             }
 
             Conversation = conversation;
+            _openedConversationId = conversation.Id;
+            ResetPermissionLevel();
             IsDraft = !persist;
             if (persist) await _workspace.SaveConversationAsync(Profile.Slug, conversation).ConfigureAwait(false);
             return conversation;
@@ -289,8 +315,12 @@ namespace Yanshuai.Messages.Core
             // 4) 组上下文（传这一轮的请求副本，别传存储档案 —— 见方法上的说明）
             var promptContext = await BuildPromptContextAsync(userMessage, ct, effectiveApi).ConfigureAwait(false);
 
-            var tools = Registry.Resolve(Profile);
             var toolContext = BuildToolContext(promptContext, 0);
+            promptContext.ActiveSkills = toolContext.ActiveSkills;
+            List<ITool> tools;
+            var scopedRegistry = BuildScopedRegistry(Conversation, toolContext, out tools);
+            foreach (var tool in tools)
+                if (!promptContext.ToolNames.Contains(tool.Name)) promptContext.ToolNames.Add(tool.Name);
 
             var request = new AgentRunRequest
             {
@@ -300,9 +330,11 @@ namespace Yanshuai.Messages.Core
                 Conversation = Conversation,
                 PromptContext = promptContext,
                 Tools = toolContext,
-                Registry = Registry,
+                Registry = scopedRegistry,
                 AvailableTools = tools,
                 Permissions = _workspace.Permissions,
+                PermissionLevel = PermissionLevel,
+                PermissionScope = PermissionScope,
                 Interaction = _interaction,
                 Provider = ProviderFactory.Create(effectiveApi, _http, _log),
                 Observer = observer,
@@ -333,12 +365,12 @@ namespace Yanshuai.Messages.Core
                 result.Outcome == AgentOutcome.Failed).ConfigureAwait(false);
 
             // 5.5) 用量日志。写失败不能影响对话本身，所以 TokenTechLog 内部自己吞异常。
-            await RecordTechLogAsync(result, startedAt, effectiveApi, compressed, savedTokens, ct).ConfigureAwait(false);
+            await RecordTechLogAsync(result, startedAt, effectiveApi, compressed, savedTokens, CancellationToken.None).ConfigureAwait(false);
 
             // 6) 记忆抽取（按轮数节流）
             if (Profile.Memory.Enabled && result.Outcome == AgentOutcome.Completed)
             {
-                var ignored = MaybeExtractMemoryAsync(ct);
+                var ignored = ObserveMemoryExtractionAsync();
             }
 
             return result;
@@ -475,7 +507,27 @@ namespace Yanshuai.Messages.Core
             // 用会话实际会用的那个请求副本，预览才和真正发出去的一致
             var resolvedApi = ModelSelection.Resolve(_workspace.ApiProfiles, profile, preview.Conversation);
             var context = await preview.BuildPromptContextAsync(null, ct, resolvedApi).ConfigureAwait(false);
+            var toolContext = preview.BuildToolContext(context, 0);
+            context.ActiveSkills = toolContext.ActiveSkills;
+            List<ITool> tools;
+            preview.BuildScopedRegistry(preview.Conversation, toolContext, out tools);
+            foreach (var tool in tools)
+                if (!context.ToolNames.Contains(tool.Name)) context.ToolNames.Add(tool.Name);
             return PromptAssembler.Build(context);
+        }
+
+        private string BuildGroupBlock(string userInput)
+        {
+            if (!GroupChat.IsGroup(Conversation)) return "";
+            int assistantMessages = 0;
+            for (int i = Conversation.Messages.Count - 1; i >= 0; i--)
+            {
+                if (Conversation.Messages[i].Role == MessageRole.User) break;
+                if (Conversation.Messages[i].Role == MessageRole.Assistant) assistantMessages++;
+            }
+            var decision = GroupChat.DecideSpeakers(Conversation, userInput, assistantMessages);
+            return GroupChat.BuildGroupPersonaBlock(Conversation,
+                delegate (string profileId) { return _workspace.FindProfile(profileId); }, decision.Speakers);
         }
 
         /// <summary>
@@ -495,6 +547,8 @@ namespace Yanshuai.Messages.Core
                 Library = _workspace.Library,
                 User = _workspace.ResolveUserPersona(Profile),
                 ToolsEnabled = Profile.Tools.ToolsEnabled,
+                AvailableSkills = _workspace.ResolveSkills(Profile, Conversation),
+                GroupBlock = BuildGroupBlock(userMessage != null ? userMessage.Content : ""),
                 RegexRules = _workspace.Settings.RegexRules,
                 NowLocal = _clock.UtcNow.ToLocalTime(),
                 TimeZone = TimeZoneInfo.Local.DisplayName,
@@ -502,7 +556,7 @@ namespace Yanshuai.Messages.Core
                 Locale = "zh-CN"
             };
 
-            foreach (var tool in Registry.Resolve(Profile)) context.ToolNames.Add(tool.Name);
+            foreach (var tool in Registry.Resolve(Profile, Conversation)) context.ToolNames.Add(tool.Name);
 
             // 知识库：档案 files 根目录下的文本文件（不递归，跳过二进制与特殊文件）
             context.Knowledge = await LoadKnowledgeAsync(ct).ConfigureAwait(false);
@@ -511,12 +565,46 @@ namespace Yanshuai.Messages.Core
             if (Profile.Memory.Enabled && Memory != null)
             {
                 var input = userMessage != null ? userMessage.Content : "";
+                bool useGlobal = _workspace.Settings.GlobalMemoryEnabled && Profile.Memory.UseGlobal;
+                Memory.Configure(Profile.Memory, useGlobal);
                 context.MemoryBlock = await Memory
-                    .BuildContextBlockAsync(input, 15, Profile.Memory.UseGlobal, ct)
+                    .BuildContextBlockAsync(input, Profile.Memory.RagTopK, useGlobal, ct)
                     .ConfigureAwait(false);
+                if (Profile.Memory.RecentChatsReference)
+                    context.RecentChatsBlock = await BuildRecentChatsBlockAsync(ct).ConfigureAwait(false);
             }
 
             return context;
+        }
+
+        private async Task<string> BuildRecentChatsBlockAsync(CancellationToken ct)
+        {
+            if (Conversation == null) return "";
+            var entries = await _workspace.ListConversationsAsync(ProfileSlug, false).ConfigureAwait(false);
+            var sb = new StringBuilder();
+            int used = 0;
+            foreach (var entry in entries)
+            {
+                if (entry.Id == Conversation.Id) continue;
+                var recent = await _workspace.LoadConversationAsync(ProfileSlug, entry.Id).ConfigureAwait(false);
+                if (recent == null) continue;
+                string text = !string.IsNullOrWhiteSpace(recent.Summary) ? recent.Summary : LatestAssistantText(recent);
+                if (string.IsNullOrWhiteSpace(text)) continue;
+                sb.Append("【").Append(entry.Title).Append("】\n")
+                    .Append(TextUtil.Truncate(WebText.OneLine(text, 320), 320)).Append('\n');
+                if (++used >= 3) break;
+            }
+            return sb.Length == 0 ? "" : "【近期会话引用】\n" + sb.ToString().Trim();
+        }
+
+        private static string LatestAssistantText(Conversation conversation)
+        {
+            for (int i = conversation.Messages.Count - 1; i >= 0; i--)
+            {
+                var message = conversation.Messages[i];
+                if (message.Role == MessageRole.Assistant && !string.IsNullOrWhiteSpace(message.Content)) return message.Content;
+            }
+            return "";
         }
 
         private async Task<List<KnowledgeText>> LoadKnowledgeAsync(CancellationToken ct)
@@ -570,7 +658,7 @@ namespace Yanshuai.Messages.Core
             var context = new ToolContext
             {
                 Profile = Profile,
-                Api = Api,
+                Api = promptContext != null ? promptContext.Api ?? Api : Api,
                 ProfileSlug = ProfileSlug,
                 Store = ToolStoreFactory != null ? ToolStoreFactory(Profile) : _store,
                 Http = _http,
@@ -580,8 +668,8 @@ namespace Yanshuai.Messages.Core
                 Embedder = _embedder,
                 Search = _workspace.Settings.Search,
                 Memory = Memory,
-                McpServers = _workspace.ResolveMcp(Profile),
-                Skills = _workspace.ResolveSkills(Profile),
+                McpServers = _workspace.ResolveMcp(Profile, Conversation),
+                Skills = _workspace.ResolveSkills(Profile, Conversation),
 
                 // 脚本执行：运行时与宿主桥由组合根注入，开关跟着档案走。
                 // 工具层还要再查一次 ScriptEnabled —— 两道门都过才真的执行，
@@ -590,22 +678,57 @@ namespace Yanshuai.Messages.Core
                 PythonPackages = new PythonWheelStore(_store),
                 ScriptHost = ScriptHost ?? NoScriptHostBridge.Instance,
                 Interaction = _interaction,
-                ScriptEnabled = Profile != null && Profile.Tools.ScriptEnabled
+                ScriptEnabled = Conversation != null && Conversation.ScriptEnabledOverride.HasValue
+                    ? Conversation.ScriptEnabledOverride.Value : Profile != null && Profile.Tools.ScriptEnabled
             };
 
+            if (context.McpServers != null)
+            {
+                foreach (var server in context.McpServers)
+                {
+                    if (server.Enabled && !context.McpClients.ContainsKey(server.Id))
+                        context.McpClients[server.Id] = new McpClient(_http, server);
+                }
+            }
+
+            var currentContext = context;
             context.RunSubagentAsync = delegate (string task, CancellationToken subCt)
             {
-                return RunSubagentAsync(task, depth + 1, promptContext, subCt);
+                return RunSubagentAsync(task, depth + 1, promptContext, currentContext, subCt);
             };
 
             return context;
+        }
+
+        private ToolRegistry BuildScopedRegistry(Conversation conversation, ToolContext toolContext, out List<ITool> tools)
+        {
+            var scoped = Registry.CreateScope();
+            tools = Registry.Resolve(Profile, conversation);
+            if (Profile == null || !Profile.Tools.ToolsEnabled || toolContext.McpServers == null) return scoped;
+            foreach (var server in toolContext.McpServers)
+            {
+                if (!server.Enabled || server.Tools == null) continue;
+                foreach (var toolName in server.Tools)
+                {
+                    if (string.IsNullOrWhiteSpace(toolName)) continue;
+                    if (server.DisabledTools != null && server.DisabledTools.Contains(toolName)) continue;
+                    string description;
+                    if (server.ToolDescriptions == null || !server.ToolDescriptions.TryGetValue(toolName, out description)) description = "";
+                    string schema;
+                    if (server.ToolSchemas == null || !server.ToolSchemas.TryGetValue(toolName, out schema)) schema = "{}";
+                    var adapter = new McpToolAdapter(server, toolName, description, schema);
+                    scoped.Register(adapter);
+                    tools.Add(adapter);
+                }
+            }
+            return scoped;
         }
 
         /// <summary>
         /// 子代理：独立的一条会话，独立的系统提示词，工具集去掉 spawn_subagent 防止无限递归。
         /// </summary>
         private async Task<string> RunSubagentAsync(
-            string task, int depth, PromptContext parent, CancellationToken ct)
+            string task, int depth, PromptContext parent, ToolContext parentTools, CancellationToken ct)
         {
             if (depth > Limits.MaxSubagentDepth)
             {
@@ -613,7 +736,7 @@ namespace Yanshuai.Messages.Core
             }
 
             var childProfile = Profile;
-            var api = Api;
+            var api = parent != null ? parent.Api ?? Api : Api;
             if (api == null) return "没有可用的模型。";
             var apiKey = _workspace.GetApiKey(api);
             if (string.IsNullOrEmpty(apiKey)) return "没有可用的密钥。";
@@ -629,26 +752,40 @@ namespace Yanshuai.Messages.Core
                 Library = _workspace.Library,
                 User = parent != null ? parent.User : null,
                 ToolsEnabled = Profile.Tools.ToolsEnabled,
+                AvailableSkills = _workspace.ResolveSkills(Profile, Conversation),
+                GroupBlock = "",
                 RegexRules = _workspace.Settings.RegexRules,
                 NowLocal = _clock.UtcNow.ToLocalTime(),
                 DeviceInfo = parent != null ? parent.DeviceInfo : "",
                 Locale = "zh-CN"
             };
 
-            var childTools = new List<ITool>();
-            foreach (var tool in Registry.Resolve(childProfile))
-            {
-                if (tool.Name == "spawn_subagent") continue;    // 不再嵌套
-                childTools.Add(tool);
-            }
+            var childToolContext = BuildToolContext(childContext, depth);
+            childContext.ActiveSkills = childToolContext.ActiveSkills;
+            List<ITool> childTools;
+            var childRegistry = BuildScopedRegistry(Conversation, childToolContext, out childTools);
+            childTools.RemoveAll(tool => tool.Name == "spawn_subagent");
             childContext.ToolNames.Clear();
             foreach (var tool in childTools) childContext.ToolNames.Add(tool.Name);
 
-            // 子代理只保留最近一小段父上下文摘要
-            if (parent != null && parent.Conversation != null && !string.IsNullOrEmpty(parent.Conversation.Summary))
+            // 子代理保留摘要与最近一小段真实对话，避免只给结论而丢失必要上下文。
+            var parentContext = new StringBuilder();
+            if (parent != null && parent.Conversation != null)
             {
-                childContext.RecentChatsBlock = "【父对话摘要】\n" + TextUtil.Truncate(parent.Conversation.Summary, 1200);
+                if (!string.IsNullOrEmpty(parent.Conversation.Summary))
+                    parentContext.Append("【父对话摘要】\n").AppendLine(TextUtil.Truncate(parent.Conversation.Summary, 1200));
+                var recent = parent.Conversation.Messages;
+                int start = Math.Max(0, recent.Count - 8);
+                for (int i = start; i < recent.Count; i++)
+                {
+                    var message = recent[i];
+                    if (message == null || string.IsNullOrWhiteSpace(message.Content) || message.Role == MessageRole.System) continue;
+                    parentContext.Append(message.IsUser ? "用户：" : "助手：")
+                        .AppendLine(TextUtil.Truncate(message.Content, 500));
+                }
             }
+            if (parentContext.Length > 0)
+                childContext.RecentChatsBlock = "【父对话最近上下文】\n" + TextUtil.Truncate(parentContext.ToString(), 3000);
 
             var request = new AgentRunRequest
             {
@@ -657,10 +794,12 @@ namespace Yanshuai.Messages.Core
                 ApiKey = apiKey,
                 Conversation = childConversation,
                 PromptContext = childContext,
-                Tools = BuildToolContext(childContext, depth),
-                Registry = Registry,
+                Tools = childToolContext,
+                Registry = childRegistry,
                 AvailableTools = childTools,
                 Permissions = _workspace.Permissions,
+                PermissionLevel = PermissionLevel,
+                PermissionScope = PermissionScope,
                 Interaction = _interaction,
                 Provider = ProviderFactory.Create(api, _http, _log),
                 Observer = null,
@@ -669,6 +808,8 @@ namespace Yanshuai.Messages.Core
             };
 
             var result = await _runner.RunAsync(request, ct).ConfigureAwait(false);
+            if (parentTools != null && result.Usage != null && result.Usage.Total > 0)
+                parentTools.ReportSubagentUsage?.Invoke(result.Usage);
             if (result.FinalMessage != null && !string.IsNullOrEmpty(result.FinalMessage.Content))
             {
                 return result.FinalMessage.Content;
@@ -849,6 +990,15 @@ namespace Yanshuai.Messages.Core
         /// <summary>
         /// 到点就抽一次记忆。用轮数取模控制频率，避免每轮都花一次副模型调用。
         /// </summary>
+        private async Task ObserveMemoryExtractionAsync()
+        {
+            try { await MaybeExtractMemoryAsync(CancellationToken.None).ConfigureAwait(false); }
+            catch (Exception ex)
+            {
+                if (_log != null) _log.Log(LogLevel.Warning, "memory", "后台记忆抽取失败：" + ex.GetType().Name);
+            }
+        }
+
         public async Task<int> MaybeExtractMemoryAsync(CancellationToken ct)
         {
             if (Profile == null || Conversation == null || Memory == null) return 0;
@@ -887,7 +1037,7 @@ namespace Yanshuai.Messages.Core
             int added = 0;
             foreach (var item in parsed)
             {
-                var scope = Profile.Memory.UseGlobal ? MemoryScope.Global : MemoryScope.Profile;
+                var scope = _workspace.Settings.GlobalMemoryEnabled && Profile.Memory.UseGlobal ? MemoryScope.Global : MemoryScope.Profile;
                 var stored = Memory.Add(item.Text, item.Category, item.Importance, Conversation.Id, scope);
                 if (stored != null) added++;
             }
@@ -895,7 +1045,7 @@ namespace Yanshuai.Messages.Core
             if (added > 0)
             {
                 await Memory.SaveAsync().ConfigureAwait(false);
-                if (Profile.Memory.UseGlobal) await Memory.SaveGlobalAsync().ConfigureAwait(false);
+                if (_workspace.Settings.GlobalMemoryEnabled && Profile.Memory.UseGlobal) await Memory.SaveGlobalAsync().ConfigureAwait(false);
             }
             return added;
         }

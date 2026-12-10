@@ -53,10 +53,12 @@ Python 为可选载荷，可通过构建参数 `PyUwpRuntimeDir` 指向 ARM 原�
 
 ## 验证状态
 
-2026-11-01 的 Core 测试结果为 **356 / 375 通过，19 项失败**。失败涉及旧测试对工具流式响应、权限默认行为、脚本开关及端到端请求的假设，不能宣称测试全绿。测试工程只链接 `Core`，不覆盖 UWP 页面、手机硬件返回键或原生运行时。
+2026-12-11 质量修复分支的 Core 测试结果为 **433 / 433 通过**，覆盖搜索 Provider、MCP 动态工具、权限隔离、会话设置、Skills、记忆设置、Provider 续轮、Python 协议与消息级搜索。测试工程只链接 `Core`，不覆盖 UWP 页面、手机硬件返回键或原生运行时。
 
 ```powershell
+# 若环境存在 Version / Ice-Version，先移除，避免 MSBuild 将版本环境变量当作项目版本
+Remove-Item Env:Version,Env:Ice-Version -ErrorAction SilentlyContinue
 dotnet run --project tests\CoreTests\CoreTests.csproj -c Release
 ```
 
-该测试运行器目前需要 .NET 10 SDK。本次已调整详情页与工作区切换的返回层级；手机实际交互仍需后续真机验证。
+ARM Release（含 .NET Native 与 AlterGate Python 载荷）已构建并通过 APPX 静态检查；未进行手机真机安装、Python 执行、Mega 联调或逐屏视觉验收。完整审计记录见 `docs/QUALITY-AUDIT-20261211.md`。

@@ -57,6 +57,9 @@ namespace Yanshuai.Messages.Core
         public List<ITool> AvailableTools { get; set; }
 
         public PermissionService Permissions { get; set; }
+        public ToolPermissionLevel PermissionLevel { get; set; } = ToolPermissionLevel.WorkspaceWrite;
+        /// <summary>持久授权作用域；不同会话之间不能共享。</summary>
+        public string PermissionScope { get; set; } = "";
         public IUserInteraction Interaction { get; set; }
         public IChatProvider Provider { get; set; }
         public AgentObserver Observer { get; set; }
@@ -69,10 +72,10 @@ namespace Yanshuai.Messages.Core
 
         /// <summary>整轮累计 token 上限，0 表示不限。</summary>
         public int MaxTotalTokens { get; set; }
+        public UsageInfo SubagentUsage { get; } = new UsageInfo();
 
         public AgentRunRequest()
         {
-            AvailableTools = new List<ITool>();
         }
     }
 
@@ -146,9 +149,11 @@ namespace Yanshuai.Messages.Core
 
             try
             {
-                return useTools
+                var outcome = useTools
                     ? await RunToolLoopAsync(request, ct).ConfigureAwait(false)
                     : await RunStreamingAsync(request, ct).ConfigureAwait(false);
+                AddUsage(outcome.Usage, request.SubagentUsage);
+                return outcome;
             }
             catch (OperationCanceledException)
             {
@@ -204,6 +209,8 @@ namespace Yanshuai.Messages.Core
                 Role = MessageRole.Assistant,
                 Content = response.Content,
                 Reasoning = response.Reasoning,
+                ReasoningSignature = response.ReasoningSignature,
+                ReasoningState = response.ReasoningState,
                 IsFinal = true,
                 TokensIn = response.Usage != null ? response.Usage.InputTokens : 0,
                 TokensOut = response.Usage != null ? response.Usage.OutputTokens : 0
@@ -290,6 +297,8 @@ namespace Yanshuai.Messages.Core
                         Role = MessageRole.Assistant,
                         Content = response.Content,
                         Reasoning = response.Reasoning,
+                        ReasoningSignature = response.ReasoningSignature,
+                        ReasoningState = response.ReasoningState,
                         IsFinal = true,
                         TokensIn = response.Usage != null ? response.Usage.InputTokens : 0,
                         TokensOut = response.Usage != null ? response.Usage.OutputTokens : 0
@@ -311,6 +320,8 @@ namespace Yanshuai.Messages.Core
                     Role = MessageRole.Assistant,
                     Content = response.Content,
                     Reasoning = response.Reasoning,
+                    ReasoningSignature = response.ReasoningSignature,
+                    ReasoningState = response.ReasoningState,
                     IsFinal = false,
                     TokensIn = response.Usage != null ? response.Usage.InputTokens : 0,
                     TokensOut = response.Usage != null ? response.Usage.OutputTokens : 0
@@ -321,7 +332,8 @@ namespace Yanshuai.Messages.Core
                     {
                         Id = call.Id,
                         Name = call.Name,
-                        ArgumentsJson = string.IsNullOrEmpty(call.ArgumentsJson) ? "{}" : call.ArgumentsJson
+                        ArgumentsJson = string.IsNullOrEmpty(call.ArgumentsJson) ? "{}" : call.ArgumentsJson,
+                        ThoughtSignature = call.ThoughtSignature ?? ""
                     });
                 }
                 Append(request, result, assistantMessage);
@@ -359,6 +371,8 @@ namespace Yanshuai.Messages.Core
                     "正在执行 " + response.ToolCalls.Count.ToString(CultureInfo.InvariantCulture) + " 个工具");
 
                 result.ToolCalls += response.ToolCalls.Count;
+                if (request.Tools != null)
+                    request.Tools.ReportSubagentUsage = delegate (UsageInfo usage) { AddUsage(request.SubagentUsage, usage); };
 
                 // 同一轮的多个工具并行；轮与轮之间严格串行
                 var executions = new List<Task<ToolExecution>>();
@@ -368,6 +382,7 @@ namespace Yanshuai.Messages.Core
                 }
                 var outcomes = await Task.WhenAll(executions).ConfigureAwait(false);
 
+                var imageMessages = new List<Message>();
                 for (int i = 0; i < outcomes.Length; i++)
                 {
                     var outcome = outcomes[i];
@@ -404,9 +419,12 @@ namespace Yanshuai.Messages.Core
                             MimeType = outcome.ImageMime ?? "image/png",
                             ImageBase64 = outcome.ImageBase64
                         });
-                        conversation.Messages.Add(imageMessage);
+                        imageMessages.Add(imageMessage);
                     }
                 }
+
+                // 所有 tool 结果必须连续；图片作为后续 user 消息追加，不能插在工具结果之间。
+                foreach (var imageMessage in imageMessages) conversation.Messages.Add(imageMessage);
 
                 conversation.Touch();
             }
@@ -448,12 +466,25 @@ namespace Yanshuai.Messages.Core
             public string ImageName;
         }
 
+        private static ITool FindAvailableTool(AgentRunRequest request, string name)
+        {
+            if (request.AvailableTools != null)
+            {
+                foreach (var tool in request.AvailableTools)
+                {
+                    if (tool != null && string.Equals(tool.Name, name, StringComparison.Ordinal)) return tool;
+                }
+            }
+            // 兼容旧调用方：只有未提供 AvailableTools 时才回退到全局注册表。
+            return request.AvailableTools == null && request.Registry != null ? request.Registry.Find(name) : null;
+        }
+
         private async Task<ToolExecution> ExecuteToolAsync(
             ToolCallRequest call, AgentRunRequest request, CancellationToken ct)
         {
             if (call == null) return new ToolExecution { Ok = false, Text = "错误的工具调用。" };
 
-            var tool = request.Registry != null ? request.Registry.Find(call.Name) : null;
+            var tool = FindAvailableTool(request, call.Name);
             if (tool == null)
             {
                 return new ToolExecution { Ok = false, Text = "错误：没有名为 " + call.Name + " 的工具。" };
@@ -474,7 +505,8 @@ namespace Yanshuai.Messages.Core
                     var key = PermissionService.BuildKey(call.Name, args);
                     var permissionRequest = PermissionService.BuildRequest(call.Name, key, args);
                     var denial = await request.Permissions
-                        .CheckAsync(call.Name, key, permissionRequest, request.Interaction, ct)
+                        .CheckAsync(call.Name, key, permissionRequest, request.Interaction, ct,
+                            request.PermissionLevel, request.PermissionScope)
                         .ConfigureAwait(false);
                     if (denial != null) return new ToolExecution { Ok = false, Text = denial };
                 }
@@ -629,7 +661,9 @@ namespace Yanshuai.Messages.Core
                 VisionEnabled = ResolveVision(profile, api)
             };
 
-            chat.ReasoningEffort = profile.Api.ReasoningLevel ?? "";
+            chat.ReasoningEffort = !string.IsNullOrEmpty(request.Conversation.ReasoningOverride)
+                ? request.Conversation.ReasoningOverride
+                : profile.Api.ReasoningLevel ?? "";
             chat.Temperature = profile.Api.Temperature;
             chat.TopP = profile.Api.TopP;
             chat.MaxTokens = profile.Api.MaxTokens;

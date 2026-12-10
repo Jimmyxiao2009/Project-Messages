@@ -49,6 +49,16 @@ namespace Yanshuai.Messages.Platform
 
         public int Dimensions { get { return _dimensions; } }
 
+        public string Id
+        {
+            get
+            {
+                var api = _apiResolver != null ? _apiResolver() : null;
+                if (api == null) return "";
+                return api.Id + ":" + (string.IsNullOrEmpty(api.SubModel) ? api.Model : api.SubModel);
+            }
+        }
+
         /// <summary>手动关掉（设置里"不用向量检索"时）。</summary>
         public bool Disabled
         {

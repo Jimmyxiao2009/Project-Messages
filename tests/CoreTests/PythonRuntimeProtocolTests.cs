@@ -1,0 +1,73 @@
+using System;
+using System.IO;
+using Yanshuai.Messages.Core;
+
+namespace Yanshuai.Messages.Tests
+{
+    public static class PythonRuntimeProtocolTests
+    {
+        public static void Register()
+        {
+            Runner.Add("Python 运行时", "包装脚本包含超时与协作式取消", delegate
+            {
+                string payload = PyUwpProtocol.BuildPayload("while True: pass", "/work", 3, "/stop", "/pkgs", 1000);
+                Check.Contains(payload, "_deadline = time.monotonic() + 3", "超时deadline");
+                Check.Contains(payload, "raise SystemExit(124)", "超时退出码");
+                Check.Contains(payload, "os.path.exists(_cancel)", "取消标记");
+                Check.Contains(payload, "sys.settrace(_watch)", "纯Python循环可被trace打断");
+            });
+
+            Runner.Add("Python 运行时", "包目录与输出上限进入包装脚本", delegate
+            {
+                string payload = PyUwpProtocol.BuildPayload("print('x')", "", 1, "", "/pkgs", 77);
+                Check.Contains(payload, "_limit = 77", "输出上限");
+                Check.Contains(payload, "_packages and os.path.isdir(_packages)", "包目录门控");
+                Check.Contains(payload, "'.installed'", "只加载完整安装的包");
+            });
+
+            Runner.Add("Python 运行时", "脚本异常被捕获并写 stderr 而不是逃逸", delegate
+            {
+                string payload = PyUwpProtocol.BuildPayload("raise RuntimeError('boom')", "", 1);
+                Check.Contains(payload, "except BaseException:", "捕获所有Python异常");
+                Check.Contains(payload, "traceback.print_exc(file=_err)", "保留traceback");
+                Check.Contains(payload, "_code = 1", "非零退出码");
+            });
+
+            Runner.Add("Python 运行时", "取消与超时使用不同退出语义", delegate
+            {
+                string payload = PyUwpProtocol.BuildPayload("pass", "", 1, "/stop");
+                Check.Contains(payload, "raise SystemExit(130)", "取消退出码");
+                Check.Contains(payload, "raise SystemExit(124)", "超时退出码");
+            });
+
+            Runner.Add("Python 运行时", "PE 架构预检拒绝 x86/x64 并接受 ARM", delegate
+            {
+                string path = Path.Combine(Path.GetTempPath(), "pyuwp-pe-" + Guid.NewGuid().ToString("N") + ".dll");
+                try
+                {
+                    WritePe(path, 0x8664);
+                    Check.True(!NativeLibraryInspector.HasCompatibleMachine(path), "拒绝 x64");
+                    WritePe(path, 0x014C);
+                    Check.True(!NativeLibraryInspector.HasCompatibleMachine(path), "拒绝 x86");
+                    WritePe(path, 0x01C0);
+                    Check.True(NativeLibraryInspector.HasCompatibleMachine(path), "接受 ARM32");
+                    WritePe(path, 0xAA64);
+                    Check.True(NativeLibraryInspector.HasCompatibleMachine(path), "接受 ARM64");
+                    File.WriteAllText(path, "not a pe");
+                    Check.True(!NativeLibraryInspector.HasCompatibleMachine(path), "拒绝坏文件");
+                }
+                finally { if (File.Exists(path)) File.Delete(path); }
+            });
+        }
+
+        private static void WritePe(string path, int machine)
+        {
+            var bytes = new byte[128];
+            bytes[0] = (byte)'M'; bytes[1] = (byte)'Z';
+            bytes[0x3C] = 0x40;
+            bytes[0x40] = (byte)'P'; bytes[0x41] = (byte)'E'; bytes[0x42] = 0; bytes[0x43] = 0;
+            bytes[0x44] = (byte)(machine & 0xFF); bytes[0x45] = (byte)(machine >> 8);
+            File.WriteAllBytes(path, bytes);
+        }
+    }
+}

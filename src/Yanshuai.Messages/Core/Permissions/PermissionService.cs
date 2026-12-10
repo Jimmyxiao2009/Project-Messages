@@ -33,6 +33,7 @@ namespace Yanshuai.Messages.Core
             "make_call",
             "send_sms",
             "read_image",
+            "open_app",
             "run_python",
             "package_install",
             // Chronos 模块是设备上执行的**原生代码**，与 run_python 同级
@@ -42,6 +43,8 @@ namespace Yanshuai.Messages.Core
         public static bool IsSensitive(string toolName)
         {
             if (string.IsNullOrEmpty(toolName)) return false;
+            // MCP 工具能力由服务端定义，默认全部按敏感操作审批。
+            if (toolName.StartsWith("mcp__", StringComparison.Ordinal)) return true;
             foreach (var n in Names)
             {
                 if (string.Equals(n, toolName, StringComparison.Ordinal)) return true;
@@ -108,21 +111,41 @@ namespace Yanshuai.Messages.Core
 
         public bool IsGranted(string key)
         {
-            return _cache != null && _cache.Has(key);
+            return IsGranted(key, "");
+        }
+
+        public bool IsGranted(string key, string scope)
+        {
+            return _cache != null && _cache.Has(ScopedKey(scope, key));
         }
 
         public async Task GrantAsync(string key)
         {
+            await GrantAsync(key, "").ConfigureAwait(false);
+        }
+
+        public async Task GrantAsync(string key, string scope)
+        {
             if (_cache == null) _cache = new PermissionFile();
-            _cache.Grant(key);
+            _cache.Grant(ScopedKey(scope, key));
             await PersistAsync().ConfigureAwait(false);
         }
 
         public async Task RevokeAsync(string key)
         {
+            await RevokeAsync(key, "").ConfigureAwait(false);
+        }
+
+        public async Task RevokeAsync(string key, string scope)
+        {
             if (_cache == null) return;
-            _cache.Revoke(key);
+            _cache.Revoke(ScopedKey(scope, key));
             await PersistAsync().ConfigureAwait(false);
+        }
+
+        private static string ScopedKey(string scope, string key)
+        {
+            return string.IsNullOrEmpty(scope) ? key : scope + "|" + key;
         }
 
         public async Task RevokeAllAsync()
@@ -141,24 +164,26 @@ namespace Yanshuai.Messages.Core
         /// 判定一次工具调用是否放行。返回 null 表示可以执行；否则返回给模型看的拒绝说明。
         /// </summary>
         public async Task<string> CheckAsync(
-            string toolName, string permissionKey, ToolPermissionRequest request, IUserInteraction ui, CancellationToken ct)
+            string toolName, string permissionKey, ToolPermissionRequest request, IUserInteraction ui, CancellationToken ct,
+            ToolPermissionLevel? level = null, string scope = "")
         {
+            var effectiveLevel = level ?? Level;
             // 完全访问：全部放行（等价于旧的 FullTrust）
-            if (Level == ToolPermissionLevel.FullAccess) return null;
+            if (effectiveLevel == ToolPermissionLevel.FullAccess) return null;
             // 非敏感工具（读、检索、搜索）在任何档位都放行
             if (!SensitiveTools.IsSensitive(toolName)) return null;
 
-            if (IsGranted(permissionKey)) return null;
-
-            // 仅可查看：写入、执行、外发一律拒绝，并告诉用户去哪儿改
-            if (Level == ToolPermissionLevel.ViewOnly)
+            // 只读必须先于持久授权判断：旧授权不能绕过用户当前选择的只读档位。
+            if (effectiveLevel == ToolPermissionLevel.ViewOnly)
             {
                 return "用户拒绝了此操作：当前会话权限是「仅可查看」。需要写入或执行时，请在对话页菜单的权限设置里调整。";
             }
 
-            // 工作区内修改：档案沙箱内的文件写入不再逐次问。
-            // 能写到哪里由 PathSandbox 和授权目录强制，与档位无关，这里只放行"不再问"。
-            if (string.Equals(toolName, "write_file", StringComparison.Ordinal)) return null;
+            if (IsGranted(permissionKey, scope)) return null;
+
+            // 工作区内修改：只免审批档案沙箱内的写入；外部授权目录仍逐次确认。
+            if (string.Equals(toolName, "write_file", StringComparison.Ordinal)
+                && !permissionKey.StartsWith("write_file:_folders/", StringComparison.Ordinal)) return null;
 
             if (ui == null) return "用户拒绝了此操作：当前没有可用的审批界面。";
 
@@ -166,12 +191,23 @@ namespace Yanshuai.Messages.Core
             try
             {
                 // 等锁期间可能已经被批准过（用户点了"始终允许"）
-                if (IsGranted(permissionKey)) return null;
+                if (IsGranted(permissionKey, scope)) return null;
 
                 bool allowed;
+                bool remember = true;
                 try
                 {
-                    allowed = await ui.ConfirmPermissionAsync(request, ct).ConfigureAwait(false);
+                    var choiceUi = ui as IPermissionChoiceInteraction;
+                    if (choiceUi != null)
+                    {
+                        var choice = await choiceUi.ConfirmPermissionChoiceAsync(request, ct).ConfigureAwait(false);
+                        allowed = choice != null && choice.Allowed;
+                        remember = choice != null && choice.Remember;
+                    }
+                    else
+                    {
+                        allowed = await ui.ConfirmPermissionAsync(request, ct).ConfigureAwait(false);
+                    }
                 }
                 catch (OperationCanceledException)
                 {
@@ -190,14 +226,18 @@ namespace Yanshuai.Messages.Core
 
                 // 授权记录的落盘放在审批 try 之外：写盘失败是"记住授权"失败，
                 // 不该被外面那个 catch 翻译成"审批界面出错"（真机上就这么误导过一次）。
-                try
+                if (remember)
                 {
-                    await GrantAsync(permissionKey).ConfigureAwait(false);
+                    try
+                    {
+                        await GrantAsync(permissionKey, scope).ConfigureAwait(false);
+                    }
+                    catch (Exception ex)
+                    {
+                        if (_log != null) _log.Log(LogLevel.Warning, "perm", "授权记录写入失败: " + ex.GetType().Name);
+                    }
                 }
-                catch (Exception ex)
-                {
-                    if (_log != null) _log.Log(LogLevel.Warning, "perm", "授权记录写入失败: " + ex.GetType().Name);
-                }
+
                 return null;
             }
             finally
@@ -238,6 +278,9 @@ namespace Yanshuai.Messages.Core
                     detail = ToolArguments.GetString(argumentJson, "path", "");
                     break;
             }
+
+            if (toolName.StartsWith("mcp__", StringComparison.Ordinal))
+                return toolName + ":" + TextUtil.Sha256Hex(argumentJson ?? "");
 
             detail = TextUtil.Truncate(TextUtil.Normalize(detail), 60);
             return string.IsNullOrEmpty(detail) ? toolName : toolName + ":" + detail;
@@ -300,8 +343,20 @@ namespace Yanshuai.Messages.Core
                     break;
 
                 default:
-                    request.Title = "允许执行 " + toolName;
+                    if (toolName.StartsWith("mcp__", StringComparison.Ordinal))
+                    {
+                        request.Title = "允许调用 MCP 工具";
+                        request.Detail = "MCP 工具可能读取或修改远端数据，请确认参数后继续。";
+                        request.Fields.Add(new KeyValuePair<string, string>("工具", toolName));
+                        request.Fields.Add(new KeyValuePair<string, string>("参数",
+                            TextUtil.Truncate(TextUtil.Normalize(argumentJson), 500)));
+                    }
                     break;
+            }
+
+            if (string.IsNullOrEmpty(request.Title))
+            {
+                request.Title = "允许执行 " + toolName;
             }
 
             return request;

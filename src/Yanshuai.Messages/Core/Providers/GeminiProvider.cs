@@ -215,7 +215,8 @@ namespace Yanshuai.Messages.Core
                                 Name = functionCall["name"] != null ? functionCall["name"].ToString() : "",
                                 ArgumentsJson = functionCall["args"] == null
                                     ? "{}"
-                                    : functionCall["args"].ToString(Formatting.None)
+                                    : functionCall["args"].ToString(Formatting.None),
+                                ThoughtSignature = part["thoughtSignature"] != null ? part["thoughtSignature"].ToString() : ""
                             });
                         }
                     }
@@ -427,14 +428,17 @@ namespace Yanshuai.Messages.Core
                                 args = new JObject();
                             }
 
-                            parts.Add(new JObject
+                            var callPart = new JObject
                             {
                                 ["functionCall"] = new JObject
                                 {
                                     ["name"] = call.Name ?? "",
                                     ["args"] = args
                                 }
-                            });
+                            };
+                            if (!string.IsNullOrEmpty(call.ThoughtSignature))
+                                callPart["thoughtSignature"] = call.ThoughtSignature;
+                            parts.Add(callPart);
                         }
                     }
 
@@ -560,7 +564,8 @@ namespace Yanshuai.Messages.Core
                             Name = functionCall["name"] != null ? functionCall["name"].ToString() : "",
                             ArgumentsJson = functionCall["args"] == null
                                 ? "{}"
-                                : functionCall["args"].ToString(Formatting.None)
+                                : functionCall["args"].ToString(Formatting.None),
+                            ThoughtSignature = part["thoughtSignature"] != null ? part["thoughtSignature"].ToString() : ""
                         });
                     }
                 }

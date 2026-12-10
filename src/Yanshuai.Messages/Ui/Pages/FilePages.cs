@@ -180,23 +180,30 @@ namespace Yanshuai.Messages.Ui.Pages
             if (Context.Conversation != null && Context.AddAttachment != null && (image || (document != null && document.Ok)))
                 Command("附到输入框", Symbol.Attach, async delegate {
                     RequireIdle();
+                    Func<Attachment, Task> addClean = async delegate (Attachment attachment) {
+                        try { Context.AddAttachment(attachment); }
+                        catch {
+                            try { await S.Files.DeleteAsync(attachment.Path); } catch (Exception) { }
+                            throw;
+                        }
+                    };
                     if (image) {
                         var bytes = await S.Files.ReadBytesAsync(path);
                         var compressed = await Yanshuai.Messages.Platform.ImagePreparation.CompressAsync(bytes, 1536);
                         string target = WorkspaceLayout.AttachmentsDir(Context.Profile.Slug) + "/" + Guid.NewGuid().ToString("N") + ".jpg";
                         await S.Files.WriteBytesAsync(target, compressed);
-                        Context.AddAttachment(new Attachment { Name = name, Path = target, Kind = "image", MimeType = "image/jpeg", SizeBytes = compressed.Length });
+                        await addClean(new Attachment { Name = name, Path = target, Kind = "image", MimeType = "image/jpeg", SizeBytes = compressed.Length });
                     } else {
                         if (document.Text.Length > 0) {
                             string target = WorkspaceLayout.AttachmentsDir(Context.Profile.Slug) + "/" + Guid.NewGuid().ToString("N") + ".txt";
                             await S.Files.WriteTextAsync(target, document.Text);
-                            Context.AddAttachment(new Attachment { Name = name, Path = target, Kind = "text", SizeBytes = System.Text.Encoding.UTF8.GetByteCount(document.Text) });
+                            await addClean(new Attachment { Name = name, Path = target, Kind = "text", SizeBytes = System.Text.Encoding.UTF8.GetByteCount(document.Text) });
                         }
                         foreach (var page in document.Images) {
                             var bytes = Convert.FromBase64String(page.Base64);
                             string target = WorkspaceLayout.AttachmentsDir(Context.Profile.Slug) + "/" + Guid.NewGuid().ToString("N") + ".jpg";
                             await S.Files.WriteBytesAsync(target, bytes);
-                            Context.AddAttachment(new Attachment { Name = name + " · " + page.PageNumber, Path = target, Kind = "image",
+                            await addClean(new Attachment { Name = name + " · " + page.PageNumber, Path = target, Kind = "image",
                                 MimeType = page.MimeType, SizeBytes = bytes.Length });
                         }
                     }

@@ -83,9 +83,57 @@ namespace Yanshuai.Messages.Ui.Pages
             var pin = Toggle("置顶", c.Pinned); var archive = Toggle("归档", c.Archived);
             var prompt = Field("会话提示词覆盖", c.SystemPromptOverride, true);
             prompt.IsEnabled = Context.Profile.Prompts.AllowConversationOverride;
+
+            Section("扩展（本会话）");
+            string pythonValue = c.ScriptEnabledOverride.HasValue ? (c.ScriptEnabledOverride.Value ? "on" : "off") : "";
+            ComboBox pythonBox;
+            var python = Pick("Python 运行时", new[,] { { "", "跟随档案" }, { "on", "启用" }, { "off", "禁用" } }, pythonValue, out pythonBox);
+
+            var followMcp = Toggle("MCP 跟随档案", c.McpServerIds == null);
+            var selectedMcp = c.McpServerIds ?? Context.Profile.Tools.McpServers ?? new List<string>();
+            var mcpChecks = new Dictionary<string, CheckBox>(StringComparer.Ordinal);
+            foreach (var server in W.McpServers)
+            {
+                var check = Check(server.Name, selectedMcp.Any(x => x == server.Id || string.Equals(x, server.Name, StringComparison.OrdinalIgnoreCase)));
+                check.IsEnabled = !followMcp.IsOn;
+                mcpChecks[server.Id] = check;
+            }
+            followMcp.Toggled += delegate
+            {
+                foreach (var check in mcpChecks.Values) check.IsEnabled = !followMcp.IsOn;
+            };
+
+            var followSkills = Toggle("Skills 跟随档案", c.SkillIds == null);
+            var selectedSkills = c.SkillIds ?? Context.Profile.Tools.Skills ?? new List<string>();
+            var skillChecks = new Dictionary<string, CheckBox>(StringComparer.Ordinal);
+            foreach (var skill in W.Skills)
+            {
+                var check = Check(skill.Name, selectedSkills.Any(x => x == skill.Id || string.Equals(x, skill.Name, StringComparison.OrdinalIgnoreCase)));
+                check.IsEnabled = !followSkills.IsOn;
+                skillChecks[skill.Id] = check;
+            }
+            followSkills.Toggled += delegate
+            {
+                foreach (var check in skillChecks.Values) check.IsEnabled = !followSkills.IsOn;
+            };
+
+            Section("本会话禁用的工具");
+            var disabledChecks = new Dictionary<string, CheckBox>(StringComparer.Ordinal);
+            foreach (var tool in S.Registry.All.OrderBy(x => x.Name))
+            {
+                var check = Check(tool.Name + " · " + TextUtil.Truncate(tool.Description, 60),
+                    c.DisabledTools != null && c.DisabledTools.Contains(tool.Name));
+                disabledChecks[tool.Name] = check;
+            }
+
             Save(async delegate {
                 RequireIdle(); if (c.Title != title.Text.Trim()) c.TitleSource = ""; c.Title = Required(title); c.Pinned = pin.IsOn; c.Archived = archive.IsOn;
                 if (prompt.IsEnabled) c.SystemPromptOverride = prompt.Text;
+                string pythonChoice = python();
+                c.ScriptEnabledOverride = pythonChoice == "on" ? true : (pythonChoice == "off" ? false : (bool?)null);
+                c.McpServerIds = followMcp.IsOn ? null : mcpChecks.Where(x => x.Value.IsChecked == true).Select(x => x.Key).ToList();
+                c.SkillIds = followSkills.IsOn ? null : skillChecks.Where(x => x.Value.IsChecked == true).Select(x => x.Key).ToList();
+                c.DisabledTools = disabledChecks.Where(x => x.Value.IsChecked == true).Select(x => x.Key).ToList();
                 await W.SaveConversationAsync(Context.Profile.Slug, c);
             });
             Link<ModelPickerPage>("临时切换模型", c.ModelOverride.Length > 0 ? c.ModelOverride : "跟随档案");

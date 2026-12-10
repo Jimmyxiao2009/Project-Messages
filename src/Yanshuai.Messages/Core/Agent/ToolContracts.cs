@@ -64,13 +64,17 @@ namespace Yanshuai.Messages.Core
 
         public SearchSettings Search { get; set; }
         public List<McpServerConfig> McpServers { get; set; }
+        public Dictionary<string, McpClient> McpClients { get; set; } = new Dictionary<string, McpClient>(StringComparer.Ordinal);
         public List<SkillDefinition> Skills { get; set; }
+        /// <summary>本次运行已激活的技能；PromptAssembler 每轮重新读取。</summary>
+        public List<SkillDefinition> ActiveSkills { get; set; } = new List<SkillDefinition>();
 
         /// <summary>记忆检索入口（给 memory_search 工具用）。</summary>
         public MemoryService Memory { get; set; }
 
         /// <summary>子代理执行入口，由 AgentRunner 注入，避免工具反向依赖 runner。</summary>
         public Func<string, CancellationToken, Task<string>> RunSubagentAsync { get; set; }
+        public Action<UsageInfo> ReportSubagentUsage { get; set; }
 
         /// <summary>脚本运行时（桌面是桩，真机是 PyUwp）。为空则 run_python 不可用。</summary>
         public IScriptRuntime ScriptRuntime { get; set; }
@@ -161,22 +165,50 @@ namespace Yanshuai.Messages.Core
         /// Enabled 列表为空 → 用全部默认工具（这是新建档案的友好默认）；
         /// run_python 额外受 ScriptEnabled 门控 —— 即使被显式列进 Enabled 也不放行，
         /// 免得"打开脚本开关"这个动作被绕过。
+        /// 取本次可用的工具。档案总开关与 Enabled 列表决定默认集合；会话可继续
+        /// 禁用单个工具或覆盖脚本开关。权限档位在执行时再次把关，不能用工具清单代替审批。
         /// </summary>
-        /// <summary>
-        /// 取本次可用的工具。**全部常开且不可逐项修改** —— 能不能真执行由
-        /// 对话页的三档权限（PermissionService.Level）在执行时把关：
-        /// 仅可查看 / 工作区内修改 / 完全访问。
-        /// 早期版本在这里按档案开关过滤，结果是"工具莫名全灭"最常见的根因，
-        /// 且用户根本找不到开关，已移除。
-        /// </summary>
-        public List<ITool> Resolve(Profile profile)
+        public List<ITool> Resolve(Profile profile, Conversation conversation = null)
         {
-            var result = new List<ITool>(_tools.Values);
+            var result = new List<ITool>();
+            if (profile == null || profile.Tools == null || !profile.Tools.ToolsEnabled) return result;
+
+            var enabled = new HashSet<string>(profile.Tools.Enabled ?? new List<string>(), StringComparer.Ordinal);
+            var disabled = conversation != null && conversation.DisabledTools != null
+                ? new HashSet<string>(conversation.DisabledTools, StringComparer.Ordinal)
+                : new HashSet<string>(StringComparer.Ordinal);
+            bool scriptEnabled = conversation != null && conversation.ScriptEnabledOverride.HasValue
+                ? conversation.ScriptEnabledOverride.Value
+                : profile.Tools.ScriptEnabled;
+
+            foreach (var tool in _tools.Values)
+            {
+                if (enabled.Count > 0 && !enabled.Contains(tool.Name)) continue;
+                if (disabled.Contains(tool.Name)) continue;
+                if (!scriptEnabled && IsPythonTool(tool.Name)) continue;
+                result.Add(tool);
+            }
+
             result.Sort(delegate (ITool a, ITool b)
             {
                 return string.CompareOrdinal(a.Name, b.Name);
             });
             return result;
+        }
+
+        private static bool IsPythonTool(string name)
+        {
+            return string.Equals(name, "run_python", StringComparison.Ordinal)
+                || string.Equals(name, "package_install", StringComparison.Ordinal)
+                || string.Equals(name, "package_list", StringComparison.Ordinal);
+        }
+
+        /// <summary>创建本次运行的工具注册表副本，供动态 MCP 工具注册，不污染全局默认表。</summary>
+        public ToolRegistry CreateScope()
+        {
+            var copy = new ToolRegistry();
+            foreach (var pair in _tools) copy._tools[pair.Key] = pair.Value;
+            return copy;
         }
         public List<ToolSchema> Schemas(IEnumerable<ITool> tools)
         {

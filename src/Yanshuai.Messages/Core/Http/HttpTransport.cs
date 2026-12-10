@@ -22,6 +22,7 @@ namespace Yanshuai.Messages.Core
     {
         private readonly HttpClient _proxied;      // 走系统代理：公网 API
         private readonly HttpClient _direct;       // 不走代理：本机与局域网端点
+        private readonly HttpClient _noRedirect;  // 抓取网页时拒绝重定向，避免 SSRF 绕过
         private readonly bool _ownsClients;
 
         public HttpTransport()
@@ -32,9 +33,11 @@ namespace Yanshuai.Messages.Core
             var decompression = System.Net.DecompressionMethods.GZip | System.Net.DecompressionMethods.Deflate;
             _proxied = new HttpClient(new HttpClientHandler { AutomaticDecompression = decompression });
             _direct = new HttpClient(new HttpClientHandler { UseProxy = false, AutomaticDecompression = decompression });
+            _noRedirect = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, AutomaticDecompression = decompression });
             _ownsClients = true;
             Tune(_proxied);
             Tune(_direct);
+            Tune(_noRedirect);
         }
 
         /// <summary>注入自定义 HttpClient（两个方向都用它，主要给测试用）。</summary>
@@ -42,6 +45,7 @@ namespace Yanshuai.Messages.Core
         {
             _proxied = client ?? new HttpClient();
             _direct = _proxied;
+            _noRedirect = _proxied;
             _ownsClients = false;
             Tune(_proxied);
         }
@@ -93,14 +97,15 @@ namespace Yanshuai.Messages.Core
             return false;
         }
 
-        private HttpClient PickClient(string url)
+        private HttpClient PickClient(string url, bool followRedirects)
         {
+            if (!followRedirects) return _noRedirect;
             return ShouldBypassProxy(url) ? _direct : _proxied;
         }
 
         public async Task<HttpResponseSpec> SendAsync(HttpRequestSpec request, CancellationToken ct)
         {
-            var client = PickClient(request != null ? request.Url : null);
+            var client = PickClient(request != null ? request.Url : null, request == null || request.FollowRedirects);
 
             using (var linked = CreateLinkedToken(request, ct))
             using (var message = BuildMessage(request))
@@ -163,7 +168,7 @@ namespace Yanshuai.Messages.Core
 
         public async Task StreamLinesAsync(HttpRequestSpec request, Func<string, bool> onLine, CancellationToken ct)
         {
-            var client = PickClient(request != null ? request.Url : null);
+            var client = PickClient(request != null ? request.Url : null, request == null || request.FollowRedirects);
 
             using (var linked = CreateLinkedToken(request, ct))
             using (var message = BuildMessage(request))
@@ -286,6 +291,8 @@ namespace Yanshuai.Messages.Core
             try { _proxied.Dispose(); }
             catch (Exception) { }
             try { _direct.Dispose(); }
+            catch (Exception) { }
+            try { _noRedirect.Dispose(); }
             catch (Exception) { }
         }
     }

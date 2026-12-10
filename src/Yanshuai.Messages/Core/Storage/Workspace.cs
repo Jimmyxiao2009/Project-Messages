@@ -23,6 +23,7 @@ namespace Yanshuai.Messages.Core
         private readonly ISecretStore _secrets;
         private readonly ILogger _log;
         private readonly IClock _clock;
+        private long _dataRevision;
 
         private readonly List<Profile> _profiles = new List<Profile>();
         private readonly Dictionary<string, ConversationIndex> _indexCache =
@@ -42,6 +43,7 @@ namespace Yanshuai.Messages.Core
             McpServers = new List<McpServerConfig>();
             Skills = new List<SkillDefinition>();
             Permissions = new PermissionService(store, log);
+            Search = new WorkspaceSearch(this, store, log);
         }
 
         public GlobalSettings Settings { get; private set; }
@@ -51,6 +53,9 @@ namespace Yanshuai.Messages.Core
         public List<McpServerConfig> McpServers { get; private set; }
         public List<SkillDefinition> Skills { get; private set; }
         public PermissionService Permissions { get; private set; }
+        public WorkspaceSearch Search { get; private set; }
+        public long DataRevision { get { return Interlocked.Read(ref _dataRevision); } }
+        internal void TouchData() { Interlocked.Increment(ref _dataRevision); }
 
         public IReadOnlyList<Profile> Profiles { get { return _profiles.AsReadOnly(); } }
 
@@ -252,6 +257,7 @@ namespace Yanshuai.Messages.Core
             await EnsureProfileFoldersAsync(profile.Slug).ConfigureAwait(false);
             await AtomicFile.WriteAsync(_store, WorkspaceLayout.ProfileFile(profile.Slug),
                 JsonStore.Serialize(profile)).ConfigureAwait(false);
+            TouchData();
         }
 
         /// <summary>删除档案：整包移入回收区，不直接抹掉。</summary>
@@ -276,6 +282,7 @@ namespace Yanshuai.Messages.Core
 
                 _indexCache.Remove(profile.Slug);
                 _profiles.Remove(profile);
+                TouchData();
                 return true;
             }
             catch (Exception)
@@ -382,6 +389,7 @@ namespace Yanshuai.Messages.Core
 
             await AtomicFile.WriteAsync(_store, WorkspaceLayout.ConversationIndexFile(slug),
                 JsonStore.Serialize(index)).ConfigureAwait(false);
+            TouchData();
         }
 
         public async Task DeleteConversationAsync(string slug, string conversationId)
@@ -398,6 +406,7 @@ namespace Yanshuai.Messages.Core
                 await AtomicFile.WriteAsync(_store, WorkspaceLayout.ConversationIndexFile(slug),
                     JsonStore.Serialize(index)).ConfigureAwait(false);
             }
+            TouchData();
         }
 
         /// <summary>标记会话状态，让列表页能显示"需要你处理/运行中/失败"。</summary>
@@ -414,6 +423,7 @@ namespace Yanshuai.Messages.Core
 
             await AtomicFile.WriteAsync(_store, WorkspaceLayout.ConversationIndexFile(slug),
                 JsonStore.Serialize(index)).ConfigureAwait(false);
+            TouchData();
         }
 
         // ═════════════════════════════════════════════════════════════════
@@ -484,19 +494,22 @@ namespace Yanshuai.Messages.Core
         }
 
         /// <summary>按档案的开关过滤出本次可用的 MCP 服务器与技能。</summary>
-        public List<McpServerConfig> ResolveMcp(Profile profile)
+        public List<McpServerConfig> ResolveMcp(Profile profile, Conversation conversation = null)
         {
             var result = new List<McpServerConfig>();
             if (profile == null) return result;
+            var selected = conversation != null && conversation.McpServerIds != null
+                ? conversation.McpServerIds : profile.Tools.McpServers;
+            if (selected == null || selected.Count == 0) return result;
 
             foreach (var server in McpServers)
             {
-                if (profile.Tools.McpServers == null || profile.Tools.McpServers.Count == 0) break;
-                foreach (var name in profile.Tools.McpServers)
+                foreach (var name in selected)
                 {
                     if (string.Equals(name, server.Id, StringComparison.Ordinal) || string.Equals(name, server.Name, StringComparison.OrdinalIgnoreCase))
                     {
                         var resolved = JsonBridge.Clone(server);
+                        if (resolved.Headers == null) resolved.Headers = new Dictionary<string, string>();
                         var token = _secrets.Get("mcp." + server.Id);
                         if (!string.IsNullOrEmpty(token)) resolved.Headers["Authorization"] = "Bearer " + token;
                         result.Add(resolved);
@@ -507,16 +520,19 @@ namespace Yanshuai.Messages.Core
             return result;
         }
 
-        public List<SkillDefinition> ResolveSkills(Profile profile)
+        public List<SkillDefinition> ResolveSkills(Profile profile, Conversation conversation = null)
         {
             var result = new List<SkillDefinition>();
             if (profile == null) return result;
-
-            bool all = profile.Tools.UseAllSkills && (profile.Tools.Skills == null || profile.Tools.Skills.Count == 0);
+            var selected = conversation != null && conversation.SkillIds != null
+                ? conversation.SkillIds : profile.Tools.Skills;
+            bool all = profile.Tools.UseAllSkills && (selected == null || selected.Count == 0)
+                && (conversation == null || conversation.SkillIds == null);
             foreach (var skill in Skills)
             {
                 if (all) { result.Add(skill); continue; }
-                foreach (var name in profile.Tools.Skills)
+                if (selected == null) continue;
+                foreach (var name in selected)
                 {
                     if (string.Equals(name, skill.Id, StringComparison.Ordinal) || string.Equals(name, skill.Name, StringComparison.OrdinalIgnoreCase))
                     {

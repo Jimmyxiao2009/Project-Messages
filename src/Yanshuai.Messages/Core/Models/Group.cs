@@ -227,10 +227,10 @@ namespace Yanshuai.Messages.Core
 
                 if (profile != null && profile.Persona != null)
                 {
-                    var brief = FirstNonEmpty(profile.Persona.Personality, profile.Persona.Description);
+                    var brief = FirstNonEmpty(profile.Persona.SystemPrompt, profile.Persona.Personality, profile.Persona.Description);
                     if (!string.IsNullOrEmpty(brief))
                     {
-                        sb.Append("：").Append(TextUtil.Truncate(brief, 120));
+                        sb.Append("：").Append(TextUtil.Truncate(brief, 500));
                     }
                 }
                 sb.Append('\n');
@@ -266,8 +266,14 @@ namespace Yanshuai.Messages.Core
 
         private static string FirstNonEmpty(string a, string b)
         {
+            return FirstNonEmpty(a, b, "");
+        }
+
+        private static string FirstNonEmpty(string a, string b, string c)
+        {
             if (!string.IsNullOrWhiteSpace(a)) return a.Trim();
             if (!string.IsNullOrWhiteSpace(b)) return b.Trim();
+            if (!string.IsNullOrWhiteSpace(c)) return c.Trim();
             return "";
         }
     }

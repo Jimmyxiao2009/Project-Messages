@@ -31,7 +31,7 @@ namespace Yanshuai.Messages.Ui.Pages
     {
         public ToolPermissionRequest Permission;
         public IReadOnlyList<AskQuestion> Questions;
-        public Func<bool, Task> PermissionAnswer;
+        public Func<PermissionChoice, Task> PermissionAnswer;
         public Func<IReadOnlyList<AskAnswer>, Task> AskAnswer;
     }
 
@@ -47,9 +47,10 @@ namespace Yanshuai.Messages.Ui.Pages
                 Title(p.Title ?? "需要你批准", "敏感操作");
                 Text(p.Detail);
                 foreach (var field in p.Fields) { Section(field.Key); Text(field.Value); }
-                Text("本次批准会记住同一权限键，可在「权限记录」撤销。", true);
-                Command("允许", Symbol.Accept, async delegate { _answered = true; await _request.PermissionAnswer(true); });
-                Command("拒绝", Symbol.Cancel, async delegate { _answered = true; await _request.PermissionAnswer(false); });
+                Text("“仅本次”只放行当前调用；“始终允许”按权限键记住，可在「权限记录」撤销。", true);
+                Command("仅本次", Symbol.Accept, async delegate { _answered = true; await _request.PermissionAnswer(PermissionChoice.Once()); });
+                Command("始终允许", Symbol.Permissions, async delegate { _answered = true; await _request.PermissionAnswer(PermissionChoice.Always()); }, true);
+                Command("拒绝", Symbol.Cancel, async delegate { _answered = true; await _request.PermissionAnswer(PermissionChoice.Deny()); });
             } else {
                 Title("向你追问", "对话");
                 var inputs = new List<Func<AskAnswer>>();
@@ -82,7 +83,7 @@ namespace Yanshuai.Messages.Ui.Pages
         private async Task RejectAsync()
         {
             if (_answered) return; _answered = true;
-            if (_request.Permission != null) await _request.PermissionAnswer(false);
+            if (_request.Permission != null) await _request.PermissionAnswer(PermissionChoice.Deny());
             else await _request.AskAnswer(new List<AskAnswer>());
         }
         public override async void Back() { await Safe(RejectAsync); }

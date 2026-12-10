@@ -97,6 +97,8 @@ namespace Yanshuai.Messages.Core
         private bool _vectorIndexDirty = true;
         private bool _globalLoaded;
         private int _globalLoadAttempts;
+        private MemoryOptions _options = new MemoryOptions();
+        private bool _globalEnabled;
 
         public MemoryService(IFileStore store, ILogger log, IClock clock, IEmbedder embedder)
         {
@@ -104,6 +106,12 @@ namespace Yanshuai.Messages.Core
             _log = log;
             _clock = clock ?? SystemClock.Instance;
             _embedder = embedder;
+        }
+
+        public void Configure(MemoryOptions options, bool globalEnabled)
+        {
+            _options = options ?? new MemoryOptions();
+            _globalEnabled = globalEnabled;
         }
 
         public string ProfileSlug { get { return _profileSlug; } }
@@ -182,7 +190,7 @@ namespace Yanshuai.Messages.Core
         private string EmbedderId()
         {
             if (_embedder == null) return "";
-            return "dims:" + _embedder.Dimensions.ToString(CultureInfo.InvariantCulture);
+            return (_embedder.Id ?? "") + "|dims:" + _embedder.Dimensions.ToString(CultureInfo.InvariantCulture);
         }
 
         // ── 写入 ─────────────────────────────────────────────────────────
@@ -210,6 +218,24 @@ namespace Yanshuai.Messages.Core
                     existing.UpdatedAtUtc = _clock.UtcNow;
                     return existing;
                 }
+            }
+
+            int maxItems = _options.MaxMemories > 0 ? _options.MaxMemories : 100;
+            if (file.Items.Count >= maxItems)
+            {
+                int removeAt = 0;
+                double lowest = double.MaxValue;
+                var now = _clock.UtcNow;
+                for (int i = 0; i < file.Items.Count; i++)
+                {
+                    var candidate = file.Items[i];
+                    double ageDays = Math.Max(0, (now - candidate.UpdatedAtUtc).TotalDays);
+                    double rank = candidate.Importance - Math.Min(0.2, ageDays * 0.01);
+                    if (rank < lowest) { lowest = rank; removeAt = i; }
+                }
+                string removedId = file.Items[removeAt].Id;
+                file.Items.RemoveAt(removeAt);
+                if (file.Vectors != null) file.Vectors.Remove(removedId);
             }
 
             var item = new MemoryItem
@@ -286,12 +312,13 @@ namespace Yanshuai.Messages.Core
             string query, int topK, bool includeGlobal, CancellationToken ct)
         {
             if (string.IsNullOrWhiteSpace(query)) return new List<MemorySearchHit>();
+            includeGlobal = includeGlobal && _globalEnabled;
             if (includeGlobal) await LoadGlobalAsync(false).ConfigureAwait(false);
-
+            if (_options.RagTopK > 0) topK = _options.RagTopK;
             if (topK <= 0) topK = 5;
 
             float[] queryVector = null;
-            if (_embedder != null && _embedder.IsAvailable)
+            if (_options.RagEnabled && _embedder != null && _embedder.IsAvailable)
             {
                 try
                 {
@@ -305,23 +332,31 @@ namespace Yanshuai.Messages.Core
                 }
             }
 
-            var hits = queryVector != null
-                ? SearchByVector(queryVector, topK * 4, includeGlobal)
-                : SearchByKeyword(query, topK * 4, includeGlobal);
-
-            // 融合打分：相似度为主、重要性为辅
             var merged = new List<MemorySearchHit>();
-            foreach (var hit in hits)
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            if (queryVector != null)
             {
-                hit.Score = hit.Score * 0.8 + hit.Item.Importance * 0.2;
-                merged.Add(hit);
+                foreach (var hit in SearchByVector(queryVector, topK * 4, includeGlobal))
+                {
+                    if (seen.Add(hit.Item.Id)) merged.Add(hit);
+                }
+            }
+            // 没有向量的条目仍走关键词，不能因为启用 RAG 而从检索结果里消失。
+            foreach (var hit in SearchByKeyword(query, topK * 4, includeGlobal))
+            {
+                if (seen.Add(hit.Item.Id)) merged.Add(hit);
             }
 
-            merged.Sort(delegate (MemorySearchHit a, MemorySearchHit b) { return b.Score.CompareTo(a.Score); });
-            if (merged.Count > topK) merged = merged.GetRange(0, topK);
-
-            foreach (var hit in merged) hit.Item.AccessCount++;
-            return merged;
+            var scored = new List<MemorySearchHit>();
+            foreach (var hit in merged)
+            {
+                hit.Score = hit.Score * 0.8 + hit.Item.Importance * 0.2;
+                if (hit.Score + 0.0001 >= _options.RagMinScore) scored.Add(hit);
+            }
+            scored.Sort(delegate (MemorySearchHit a, MemorySearchHit b) { return b.Score.CompareTo(a.Score); });
+            if (scored.Count > topK) scored = scored.GetRange(0, topK);
+            foreach (var hit in scored) hit.Item.AccessCount++;
+            return scored;
         }
 
         /// <summary>同步版：只用关键词。给不方便 await 的调用点用。</summary>
@@ -370,7 +405,7 @@ namespace Yanshuai.Messages.Core
             }
 
             var hits = new List<MemorySearchHit>();
-            double max = 1.0;
+            double max = 0;
             foreach (var pair in raw)
             {
                 if (pair.Value > max) max = pair.Value;
@@ -441,7 +476,9 @@ namespace Yanshuai.Messages.Core
         public async Task<string> BuildContextBlockAsync(
             string userInput, int maxItems, bool includeGlobal, CancellationToken ct)
         {
+            if (_options.RagTopK > 0) maxItems = _options.RagTopK;
             if (maxItems <= 0) maxItems = 15;
+            includeGlobal = includeGlobal && _globalEnabled;
             if (includeGlobal) await LoadGlobalAsync(false).ConfigureAwait(false);
 
             List<MemorySearchHit> hits;
@@ -458,7 +495,7 @@ namespace Yanshuai.Messages.Core
                     foreach (var item in _global.Items) hits.Add(new MemorySearchHit { Item = item, Score = item.Importance });
                 }
                 hits.Sort(delegate (MemorySearchHit a, MemorySearchHit b) { return b.Score.CompareTo(a.Score); });
-                if (hits.Count > 10) hits = hits.GetRange(0, 10);
+                if (hits.Count > maxItems) hits = hits.GetRange(0, maxItems);
             }
 
             if (hits.Count == 0) return "";
@@ -567,36 +604,49 @@ namespace Yanshuai.Messages.Core
         /// </summary>
         public async Task<int> IndexVectorsAsync(CancellationToken ct)
         {
-            if (_embedder == null || !_embedder.IsAvailable) return -1;
-
-            int computed = 0;
-            foreach (var item in _profile.Items)
+            if (!_options.RagEnabled || _embedder == null || !_embedder.IsAvailable) return -1;
+            int computed = await IndexFileVectorsAsync(_profile, ct).ConfigureAwait(false);
+            if (_globalEnabled)
             {
-                ct.ThrowIfCancellationRequested();
-                if (_profile.Vectors.ContainsKey(item.Id)) continue;
-
-                try
+                await LoadGlobalAsync(false).ConfigureAwait(false);
+                computed += await IndexFileVectorsAsync(_global, ct).ConfigureAwait(false);
+                if (computed > 0)
                 {
-                    var vector = await _embedder.EmbedAsync(item.Text, ct).ConfigureAwait(false);
-                    if (vector != null && vector.Length > 0)
-                    {
-                        _profile.Vectors[item.Id] = vector;
-                        computed++;
-                    }
-                }
-                catch (OperationCanceledException) { throw; }
-                catch (Exception)
-                {
-                    // 单条失败不中断整批
+                    _global.EmbedderId = EmbedderId();
+                    _global.Dimensions = _embedder.Dimensions;
+                    await SaveGlobalAsync().ConfigureAwait(false);
                 }
             }
-
             if (computed > 0)
             {
                 _profile.EmbedderId = EmbedderId();
                 _profile.Dimensions = _embedder.Dimensions;
                 _vectorIndexDirty = false;
                 await SaveAsync().ConfigureAwait(false);
+            }
+            return computed;
+        }
+
+        private async Task<int> IndexFileVectorsAsync(MemoryFile file, CancellationToken ct)
+        {
+            if (file.Items == null) file.Items = new List<MemoryItem>();
+            if (file.Vectors == null) file.Vectors = new Dictionary<string, float[]>();
+            int computed = 0;
+            foreach (var item in file.Items)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (file.Vectors.ContainsKey(item.Id)) continue;
+                try
+                {
+                    var vector = await _embedder.EmbedAsync(item.Text, ct).ConfigureAwait(false);
+                    if (vector != null && vector.Length > 0)
+                    {
+                        file.Vectors[item.Id] = vector;
+                        computed++;
+                    }
+                }
+                catch (OperationCanceledException) { throw; }
+                catch (Exception) { }
             }
             return computed;
         }

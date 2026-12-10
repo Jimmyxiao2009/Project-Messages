@@ -41,12 +41,12 @@ namespace Yanshuai.Messages.Ui
 
         private void WireFullScreenInteraction()
         {
-            _services.Interaction.PermissionHandler = async delegate (ToolPermissionRequest permission, CancellationToken ct)
+            _services.Interaction.PermissionChoiceHandler = async delegate (ToolPermissionRequest permission, CancellationToken ct)
             {
-                var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                var completion = new TaskCompletionSource<PermissionChoice>(TaskCreationOptions.RunContinuationsAsynchronously);
                 var request = new InteractionRequest {
                     Permission = permission,
-                    PermissionAnswer = delegate (bool allowed) { completion.TrySetResult(allowed); return Task.CompletedTask; }
+                    PermissionAnswer = delegate (PermissionChoice choice) { completion.TrySetResult(choice); return Task.CompletedTask; }
                 };
                 return await PresentRequestAsync(request, permission.Title, permission.Detail, completion, ct);
             };

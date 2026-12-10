@@ -53,6 +53,9 @@ namespace Yanshuai.Messages.Core
 
         public bool ToolsEnabled { get; set; }
         public List<string> ToolNames { get; set; }
+        public List<SkillDefinition> AvailableSkills { get; set; } = new List<SkillDefinition>();
+        public List<SkillDefinition> ActiveSkills { get; set; } = new List<SkillDefinition>();
+        public string GroupBlock { get; set; } = "";
 
         public DateTimeOffset NowLocal { get; set; } = DateTimeOffset.Now;
         public string Locale { get; set; } = "zh-CN";
@@ -111,13 +114,18 @@ namespace Yanshuai.Messages.Core
             var system = new StringBuilder();
 
             AppendInjections(system, injections, InjectionPosition.BeforeSystem);
-            AppendPersona(system, profile, values);
+            AppendSkills(system, ctx.ActiveSkills, "prefix");
+            if (HasActiveSkillMode(ctx.ActiveSkills, "replace")) AppendSkills(system, ctx.ActiveSkills, "replace");
+            else AppendPersona(system, profile, values);
             AppendUserPersona(system, ctx.User, values);
             AppendKnowledge(system, ctx.Knowledge);
             AppendLorebookHits(system, injections, values);
             AppendMemory(system, ctx);
             AppendSummary(system, profile, ctx);
             AppendToolRules(system, ctx);
+            AppendSkillCatalog(system, ctx.AvailableSkills, ctx.ActiveSkills);
+            AppendGroupBlock(system, ctx.GroupBlock);
+            AppendSkills(system, ctx.ActiveSkills, "system");
             AppendTimeReminder(system, profile, ctx, values);
             AppendInjections(system, injections, InjectionPosition.AfterSystem);
 
@@ -265,6 +273,56 @@ namespace Yanshuai.Messages.Core
         {
             if (!string.IsNullOrEmpty(ctx.MemoryBlock)) AppendSection(sb, ctx.MemoryBlock);
             if (!string.IsNullOrEmpty(ctx.RecentChatsBlock)) AppendSection(sb, ctx.RecentChatsBlock);
+        }
+
+        private static bool HasActiveSkillMode(List<SkillDefinition> skills, string mode)
+        {
+            if (skills == null) return false;
+            foreach (var skill in skills)
+            {
+                if (skill != null && skill.Enabled && string.Equals(skill.Mode, mode, StringComparison.OrdinalIgnoreCase)) return true;
+            }
+            return false;
+        }
+
+        private static void AppendSkills(StringBuilder sb, List<SkillDefinition> skills, string mode)
+        {
+            if (skills == null) return;
+            foreach (var skill in skills)
+            {
+                if (skill == null || !skill.Enabled || !string.Equals(skill.Mode, mode, StringComparison.OrdinalIgnoreCase)) continue;
+                if (string.IsNullOrWhiteSpace(skill.Content)) continue;
+                AppendSection(sb, "【技能：" + skill.Name + "】\n" + skill.Content.Trim());
+            }
+        }
+
+        private static void AppendSkillCatalog(StringBuilder sb, List<SkillDefinition> available, List<SkillDefinition> active)
+        {
+            if (available == null || available.Count == 0) return;
+            var activeIds = new HashSet<string>(StringComparer.Ordinal);
+            if (active != null)
+                foreach (var skill in active) if (skill != null) activeIds.Add(skill.Id);
+            var lines = new StringBuilder();
+            foreach (var skill in available)
+            {
+                if (skill == null || !skill.Enabled || activeIds.Contains(skill.Id)) continue;
+                lines.Append("- ").Append(EscapeXml(skill.Name));
+                if (!string.IsNullOrWhiteSpace(skill.Description))
+                    lines.Append("：").Append(EscapeXml(TextUtil.Truncate(skill.Description, 300)));
+                lines.Append('\n');
+            }
+            if (lines.Length == 0) return;
+            AppendSection(sb, "【可用技能（按需调用 skill_use 激活）】\n" + lines.ToString().TrimEnd());
+        }
+
+        private static void AppendGroupBlock(StringBuilder sb, string block)
+        {
+            if (!string.IsNullOrWhiteSpace(block)) AppendSection(sb, block);
+        }
+
+        private static string EscapeXml(string text)
+        {
+            return (text ?? "").Replace("&", "&amp;").Replace("<", "&lt;").Replace(">", "&gt;");
         }
 
         private static void AppendSummary(StringBuilder sb, Profile profile, PromptContext ctx)
@@ -570,6 +628,7 @@ namespace Yanshuai.Messages.Core
                 if (desired > start) start = desired;
             }
 
+            var toolNames = new Dictionary<string, string>(StringComparer.Ordinal);
             // 起点不能落在 tool 结果上 —— 那会让 assistant 的 tool_calls 缺结果
             while (start < conv.Messages.Count && conv.Messages[start].Role == MessageRole.Tool) start++;
             // 也不能落在"有 tool_calls 但结果在后面"的 assistant 之前，往回退一步更安全
@@ -611,6 +670,8 @@ namespace Yanshuai.Messages.Core
                         {
                             var turn = ChatTurn.Assistant(msg.Content ?? "");
                             turn.Reasoning = msg.Reasoning ?? "";
+                            turn.ReasoningSignature = msg.ReasoningSignature ?? "";
+                            turn.ReasoningState = msg.ReasoningState ?? "";
                             if (msg.HasToolCalls)
                             {
                                 foreach (var call in msg.ToolCalls)
@@ -619,8 +680,10 @@ namespace Yanshuai.Messages.Core
                                     {
                                         Id = call.Id,
                                         Name = call.Name,
-                                        ArgumentsJson = call.ArgumentsJson
+                                        ArgumentsJson = call.ArgumentsJson,
+                                        ThoughtSignature = call.ThoughtSignature ?? ""
                                     });
+                                    if (!string.IsNullOrEmpty(call.Id)) toolNames[call.Id] = call.Name;
                                 }
                             }
                             turns.Add(turn);
@@ -639,7 +702,9 @@ namespace Yanshuai.Messages.Core
                                 body = TextUtil.Truncate(body, Limits.TrimmedToolResultChars);
                             }
 
-                            turns.Add(ChatTurn.ToolResult(msg.ToolCallId, "", body));
+                            string toolName;
+                            toolNames.TryGetValue(msg.ToolCallId ?? "", out toolName);
+                            turns.Add(ChatTurn.ToolResult(msg.ToolCallId, toolName ?? "", body));
                             break;
                         }
 

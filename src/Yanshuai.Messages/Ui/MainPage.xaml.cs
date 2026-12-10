@@ -56,6 +56,7 @@ namespace Yanshuai.Messages.Ui
                 throw;
             }
             TimelineList.ItemsSource = _rows;
+            ReplySoundPlayer.Source = new Uri("ms-appx:///Assets/notify.wav");
 
             Loaded += ChatStatus_Loaded; Unloaded += ChatStatus_Unloaded;
             Platform.StartupTrace.Mark("MainPage ctor: 完成");
@@ -64,6 +65,17 @@ namespace Yanshuai.Messages.Ui
         // ═════════════════════════════════════════════════════════════════
         // 生命周期
         // ═════════════════════════════════════════════════════════════════
+        private void PlayReplySound()
+        {
+            try
+            {
+                if (_services == null || !_services.Workspace.Settings.ReplySound) return;
+                ReplySoundPlayer.Stop();
+                ReplySoundPlayer.Play();
+            }
+            catch (Exception ex) { App.WriteCrashLog("REPLY_SOUND", ex); }
+        }
+
         protected override void OnNavigatedTo(NavigationEventArgs e)
         {
             base.OnNavigatedTo(e);
@@ -798,44 +810,55 @@ namespace Yanshuai.Messages.Ui
         // ── 「+」面板：附件 / 权限审批 / 模型与 Effort ──────────────────────
         private void ComposerFlyout_Opened(object sender, object e)
         {
-            var level = _services.Chat.PermissionLevel;
-            PermView.IsChecked = level == ToolPermissionLevel.ViewOnly;
-            PermWorkspace.IsChecked = level == ToolPermissionLevel.WorkspaceWrite;
-            PermFull.IsChecked = level == ToolPermissionLevel.FullAccess;
-
-            var api = _services.Chat.Api;
-            PanelModelName.Text = (api != null && !string.IsNullOrEmpty(api.Model)) ? api.Model : "未选择模型";
-
-            var effort = _services.Chat.Profile != null ? _services.Chat.Profile.Api.ReasoningLevel : "auto";
-            if (string.IsNullOrEmpty(effort)) effort = "auto";
-            foreach (ComboBoxItem item in EffortBox.Items)
+            _syncingComposer = true;
+            try
             {
-                if (string.Equals((string)item.Tag, effort, StringComparison.OrdinalIgnoreCase))
+                var level = _services.Chat.PermissionLevel;
+                PermView.IsChecked = level == ToolPermissionLevel.ViewOnly;
+                PermWorkspace.IsChecked = level == ToolPermissionLevel.WorkspaceWrite;
+                PermFull.IsChecked = level == ToolPermissionLevel.FullAccess;
+
+                var api = ModelSelection.Resolve(_services.Workspace.ApiProfiles,
+                    _services.Chat.Profile, _services.Chat.Conversation);
+                PanelModelName.Text = (api != null && !string.IsNullOrEmpty(api.Model)) ? api.Model : "未选择模型";
+
+                var effort = _services.Chat.Conversation != null ? _services.Chat.Conversation.ReasoningOverride : "";
+                if (string.IsNullOrEmpty(effort) && _services.Chat.Profile != null) effort = _services.Chat.Profile.Api.ReasoningLevel;
+                if (string.IsNullOrEmpty(effort)) effort = "auto";
+                foreach (ComboBoxItem item in EffortBox.Items)
                 {
-                    EffortBox.SelectedItem = item;
-                    break;
+                    if (string.Equals((string)item.Tag, effort, StringComparison.OrdinalIgnoreCase))
+                    {
+                        EffortBox.SelectedItem = item;
+                        break;
+                    }
                 }
             }
+            finally { _syncingComposer = false; }
         }
 
-        private void ComposerPerm_Checked(object sender, RoutedEventArgs e)
+        private async void ComposerPerm_Checked(object sender, RoutedEventArgs e)
         {
             var radio = sender as RadioButton;
-            if (radio == null || radio.IsChecked != true) return;
+            if (radio == null || radio.IsChecked != true || _syncingComposer) return;
             int level;
             if (!int.TryParse((string)radio.Tag, out level)) return;
             _services.Chat.PermissionLevel = (ToolPermissionLevel)level;
+            var conversation = _services.Chat.Conversation;
+            if (conversation != null && !_services.Chat.IsDraft)
+                await _services.Workspace.SaveConversationAsync(_services.Chat.ProfileSlug, conversation);
         }
 
         private async void EffortBox_Changed(object sender, SelectionChangedEventArgs e)
         {
             var item = EffortBox.SelectedItem as ComboBoxItem;
-            var profile = _services.Chat.Profile;
-            if (item == null || profile == null) return;
+            var conversation = _services.Chat.Conversation;
+            if (item == null || conversation == null || _syncingComposer) return;
             var value = (string)item.Tag;
-            if (string.Equals(profile.Api.ReasoningLevel, value, StringComparison.Ordinal)) return;
-            profile.Api.ReasoningLevel = value;
-            await _services.Workspace.SaveProfileAsync(profile);
+            if (string.Equals(conversation.ReasoningOverride, value, StringComparison.OrdinalIgnoreCase)) return;
+            conversation.ReasoningOverride = value;
+            if (!_services.Chat.IsDraft)
+                await _services.Workspace.SaveConversationAsync(_services.Chat.ProfileSlug, conversation);
         }
 
         private void PanelModel_Click(object sender, RoutedEventArgs e)
@@ -1029,6 +1052,7 @@ namespace Yanshuai.Messages.Ui
                     try { await _services.Workspace.SaveSettingsAsync(); }
                     catch (Exception ex) { App.WriteCrashLog("LAST_CONVERSATION", ex); }
                 }
+                PlayReplySound();
                 SetRunning(false, "");
                 try
                 {
@@ -1134,8 +1158,7 @@ namespace Yanshuai.Messages.Ui
             {
                 if (_sendCts != null && !_sendCts.IsCancellationRequested)
                 {
-                    _queuedTurns.Clear();
-                _sendCts.Cancel();
+                    _sendCts.Cancel();
                     RunText.Text = "正在停止…";
                 }
             }
@@ -1186,6 +1209,7 @@ namespace Yanshuai.Messages.Ui
         }
 
         private bool _pickingAttachment;
+        private bool _syncingComposer;
 
         // ═════════════════════════════════════════════════════════════════
         // 审批桥

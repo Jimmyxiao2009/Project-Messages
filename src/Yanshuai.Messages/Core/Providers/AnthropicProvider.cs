@@ -74,6 +74,7 @@ namespace Yanshuai.Messages.Core
         {
             var result = new ChatResult { Ok = true };
             var acc = new StreamAccumulator();
+            string thinkingSignature = "";
             var parser = new SseParser();
             var toolBuffers = new Dictionary<int, ToolUseBuffer>();
             bool aborted = false;
@@ -126,6 +127,11 @@ namespace Yanshuai.Messages.Core
                         int index = ReadIndex(payload["index"]);
                         var block = payload["content_block"];
                         if (block != null && block["type"] != null &&
+                            string.Equals(block["type"].ToString(), "thinking", StringComparison.Ordinal))
+                        {
+                            thinkingSignature = block["signature"] != null ? block["signature"].ToString() : "";
+                        }
+                        if (block != null && block["type"] != null &&
                             string.Equals(block["type"].ToString(), "tool_use", StringComparison.Ordinal))
                         {
                             toolBuffers[index] = new ToolUseBuffer
@@ -162,6 +168,11 @@ namespace Yanshuai.Messages.Core
                                 if (onChunk != null) onChunk(new StreamChunk { ReasoningDelta = thinking });
                             }
                         }
+                        else if (string.Equals(deltaType, "signature_delta", StringComparison.Ordinal))
+                        {
+                            thinkingSignature = delta["signature"] != null ? delta["signature"].ToString() : "";
+                            if (onChunk != null) onChunk(new StreamChunk { ReasoningSignatureDelta = thinkingSignature });
+                        }
                         else if (string.Equals(deltaType, "input_json_delta", StringComparison.Ordinal))
                         {
                             ToolUseBuffer buffer;
@@ -190,6 +201,7 @@ namespace Yanshuai.Messages.Core
             {
                 result.Content = acc.Content;
                 result.Reasoning = acc.Reasoning;
+                result.ReasoningSignature = thinkingSignature;
                 result.Ok = true;
                 return result;
             }
@@ -365,6 +377,16 @@ namespace Yanshuai.Messages.Core
                 if (string.Equals(turn.Role, "assistant", StringComparison.Ordinal))
                 {
                     var blocks = new JArray();
+                    if (turn.ToolCalls != null && turn.ToolCalls.Count > 0
+                        && !string.IsNullOrEmpty(turn.Reasoning) && !string.IsNullOrEmpty(turn.ReasoningSignature))
+                    {
+                        blocks.Add(new JObject
+                        {
+                            ["type"] = "thinking",
+                            ["thinking"] = turn.Reasoning,
+                            ["signature"] = turn.ReasoningSignature
+                        });
+                    }
                     if (!string.IsNullOrEmpty(turn.Content))
                     {
                         blocks.Add(new JObject { ["type"] = "text", ["text"] = turn.Content });
@@ -484,6 +506,7 @@ namespace Yanshuai.Messages.Core
                 else if (string.Equals(type, "thinking", StringComparison.Ordinal))
                 {
                     if (block["thinking"] != null) thinking.Append(block["thinking"].ToString());
+                    if (block["signature"] != null) result.ReasoningSignature = block["signature"].ToString();
                 }
                 else if (string.Equals(type, "tool_use", StringComparison.Ordinal))
                 {

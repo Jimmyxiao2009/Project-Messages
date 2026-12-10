@@ -20,6 +20,8 @@ namespace Yanshuai.Messages.Core
         public string Id { get; set; } = "";
         public string Name { get; set; } = "";
         public string ArgumentsJson { get; set; } = "";
+        /// <summary>Gemini functionCall 的 thoughtSignature，续轮必须原样回传。</summary>
+        public string ThoughtSignature { get; set; } = "";
     }
 
     /// <summary>发给模型的一条消息（provider 无关形态）。</summary>
@@ -30,6 +32,10 @@ namespace Yanshuai.Messages.Core
         public string Content { get; set; } = "";
         /// <summary>助手消息的思维链。是否回传给服务端由 ChatRequest.SendReasoningBack 决定。</summary>
         public string Reasoning { get; set; } = "";
+        /// <summary>Anthropic thinking block 的签名。</summary>
+        public string ReasoningSignature { get; set; } = "";
+        /// <summary>OpenAI Responses reasoning item 的原始 JSON，供无状态续轮。</summary>
+        public string ReasoningState { get; set; } = "";
         public List<ToolCallRequest> ToolCalls { get; set; }
         public string ToolCallId { get; set; } = "";
         public string ToolName { get; set; } = "";
@@ -165,6 +171,10 @@ namespace Yanshuai.Messages.Core
 
         public string Content { get; set; } = "";
         public string Reasoning { get; set; } = "";
+        /// <summary>Anthropic thinking block 的签名。</summary>
+        public string ReasoningSignature { get; set; } = "";
+        /// <summary>OpenAI Responses reasoning item 的原始 JSON，供无状态续轮。</summary>
+        public string ReasoningState { get; set; } = "";
         public List<ToolCallRequest> ToolCalls { get; set; }
         public UsageInfo Usage { get; set; }
 
@@ -189,6 +199,7 @@ namespace Yanshuai.Messages.Core
     {
         public string ContentDelta { get; set; }
         public string ReasoningDelta { get; set; }
+        public string ReasoningSignatureDelta { get; set; }
     }
 
     public interface IChatProvider

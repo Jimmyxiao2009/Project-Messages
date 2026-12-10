@@ -48,9 +48,6 @@ namespace Yanshuai.Messages.Platform
         [System.Runtime.InteropServices.DllImport(Dll, CallingConvention = System.Runtime.InteropServices.CallingConvention.Cdecl)]
         private static extern IntPtr PyUwpRuntime_LastOutput();
 
-        [System.Runtime.InteropServices.DllImport(Dll, CallingConvention = System.Runtime.InteropServices.CallingConvention.Cdecl)]
-        private static extern int PyUwpSelfTest();
-
         private const int E_WRONG_THREAD = -2;
         private const int E_INITIALIZATION = -1000;
         private const int E_EXECUTION = -2000;
@@ -145,9 +142,18 @@ namespace Yanshuai.Messages.Platform
                 if (_initFailed) return ScriptResult.Fail("init", "Python 运行时不可用：" + _initError);
                 if (!RuntimeDllPresent()) return ScriptResult.Fail("runtime_unavailable", "此安装包没有 Python 运行时。");
 
-                var workingDirectory = string.IsNullOrEmpty(request.WorkingDirectory) || _pathResolver == null
-                    ? "" : _pathResolver(request.WorkingDirectory);
-                var packageRoot = _pathResolver == null ? "" : _pathResolver(PythonWheelStore.Root);
+                string workingDirectory;
+                string packageRoot;
+                try
+                {
+                    workingDirectory = string.IsNullOrEmpty(request.WorkingDirectory) || _pathResolver == null
+                        ? "" : _pathResolver(request.WorkingDirectory);
+                    packageRoot = _pathResolver == null ? "" : _pathResolver(PythonWheelStore.Root);
+                }
+                catch (Exception ex)
+                {
+                    return ScriptResult.Fail("path", "Python 工作目录解析失败：" + ex.GetType().Name);
+                }
                 var localSite = string.IsNullOrEmpty(_localSite) ? Path.GetTempPath() : _localSite;
                 cancelPath = Path.Combine(localSite, "python-stop-" + Guid.NewGuid().ToString("N"));
                 int timeout = Math.Max(1, request.TimeoutSeconds);
@@ -304,7 +310,10 @@ namespace Yanshuai.Messages.Platform
             {
                 var root = _runtimeRoot;
                 if (string.IsNullOrEmpty(root)) return false;
-                return System.IO.File.Exists(System.IO.Path.Combine(root, Dll));
+                var path = System.IO.Path.Combine(root, Dll);
+                if (!System.IO.File.Exists(path)) return false;
+                // 只读 PE 头，避免在 x86/x64 上把 ARM DLL 交给 P/Invoke 后 fail-fast。
+                return NativeLibraryInspector.HasCompatibleMachine(path);
             }
             catch (Exception)
             {
@@ -330,7 +339,7 @@ namespace Yanshuai.Messages.Platform
                 lock (_gate)
                 {
                     _initFailed = true;
-                    _initError = "找不到 " + Dll + "。PyUwp 运行时目前只提供 ARM 版本，"
+                    _initError = "找不到或架构不兼容 " + Dll + "。PyUwp 运行时目前只提供 ARM 版本，"
                                + "x86/x64 桌面上本来就没有。";
                 }
                 return false;
@@ -348,21 +357,9 @@ namespace Yanshuai.Messages.Platform
                     }
                     _log.Log(LogLevel.Error, "python", "初始化失败：" + _initError);
 
-                    // 一次性判别诊断：Initialize 失败后，再跑一次自检并记下结果。
-                    //   自检也失败 → 冻结导入器表在 DLL 里就是坏的（运行时本身的问题，
-                    //                与 module_search_paths / localSite 无关）；
-                    //   自检成功     → 纯净配置能起、带路径的配置不能，问题在路径配置。
-                    // 自检内部是 初始化+Finalize，所以只能放在这里做事后归因，不能提前。
-                    try
-                    {
-                        int selfCode = PyUwpSelfTest();
-                        _log.Log(LogLevel.Error, "python",
-                            "归因自检：PyUwpSelfTest code=" + selfCode + " err=" + ReadLastError());
-                    }
-                    catch (Exception ex)
-                    {
-                        _log.Log(LogLevel.Error, "python", "归因自检抛异常：" + ex.GetType().Name);
-                    }
+                    // 不在初始化失败后继续调用 PyUwpSelfTest：该 ABI 会执行一次
+                    // Initialize + Finalize，失败状态下再次触碰 CPython 全局状态可能
+                    // 直接 fail-fast。这里只记录首次初始化错误，诊断由独立进程完成。
                     return false;
                 }
             }

@@ -12,6 +12,8 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Net;
+using System.Net.Sockets;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -206,13 +208,18 @@ namespace Yanshuai.Messages.Core
         public override string Name { get { return "web_search"; } }
         public override string Description
         {
-            get { return "联网搜索（Bing，中文市场）。返回标题、来源域名、链接与摘要。"
-                 + "需要最新信息或查资料时使用。查不到好结果时，换更具体的关键词重试"
-                 + "（加书名号、站点名如 site:zhihu.com、或补上类型词如\"小说\"\"百科\"），"
-                 + "比反复搜同一个词有效。可用 market 参数指定市场（中文 zh-CN / 英文 en-US / 日文 ja-JP），"
-                 + "按查询内容的语言选，结果质量差别很大。"; }
+            get { return "联网搜索。使用「我的 → 联网搜索」里选定的搜索源，返回标题、来源链接、摘要与引用。"
+                 + "需要最新信息或查资料时使用；查不到好结果时，换更具体的关键词重试。"
+                 + "可用 market 参数指定市场（中文 zh-CN / 英文 en-US / 日文 ja-JP）。"; }
         }
         public override ToolGroup Group { get { return ToolGroup.Network; } }
+
+        private static string NormalizeMarket(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return "zh-CN";
+            var match = Regex.Match(raw.Trim(), "^([A-Za-z]{2})[-_]([A-Za-z]{2})$");
+            return match.Success ? match.Groups[1].Value.ToLowerInvariant() + "-" + match.Groups[2].Value.ToUpperInvariant() : "zh-CN";
+        }
 
         protected override void DescribeParams(ToolSchema schema)
         {
@@ -226,57 +233,48 @@ namespace Yanshuai.Messages.Core
 
         public override async Task<ToolResult> InvokeAsync(string argumentsJson, ToolContext context, CancellationToken ct)
         {
+            if (context == null) return ToolResult.Failure("内部错误：缺少执行上下文。");
             var query = ToolArguments.GetString(argumentsJson, "query", "");
             if (string.IsNullOrWhiteSpace(query)) return ToolResult.Failure("请给出搜索关键词。");
 
             var settings = context.Search ?? new SearchSettings();
             var max = settings.MaxResults > 0 ? settings.MaxResults : 5;
-            var depth = settings.Depth > 0 ? settings.Depth : 2000;
             var market = NormalizeMarket(ToolArguments.GetString(argumentsJson, "market", ""));
 
             try
             {
-                List<SearchHit> hits;
-
-                switch ((settings.Provider ?? "duckduckgo").ToLowerInvariant())
-                {
-                    case "tavily":
-                        hits = await SearchTavilyAsync(context, settings, query, max, ct).ConfigureAwait(false);
-                        break;
-                    case "searxng":
-                        hits = await SearchSearxngAsync(context, settings, query, max, ct).ConfigureAwait(false);
-                        break;
-                    case "bing":
-                        hits = await SearchBingAsync(context, settings, query, max, market, ct).ConfigureAwait(false);
-                        break;
-                    default:
-                        hits = await SearchBingAsync(context, settings, query, max, market, ct).ConfigureAwait(false);
-                        break;
-                }
-
-                if (hits.Count == 0) return ToolResult.Success("没有找到相关结果。");
+                var response = await SearchProviderFactory.SearchAsync(settings, context.Http,
+                    query, market, max, ct).ConfigureAwait(false);
+                if (response.Results.Count == 0 && string.IsNullOrWhiteSpace(response.Answer))
+                    return ToolResult.Success("没有找到相关结果。", response.Provider + " · 0 条结果");
 
                 var sb = new StringBuilder();
+                if (!string.IsNullOrWhiteSpace(response.Answer))
+                    sb.Append("摘要：").Append(response.Answer.Trim()).Append("\n\n");
                 int index = 1;
-                foreach (var hit in hits)
+                foreach (var hit in response.Results)
                 {
                     sb.Append(index).Append(". ").Append(hit.Title).Append('\n');
-                    // 带上来源域名：模型能据此判断是权威源还是垃圾站，也能按站点再检索
-                    var host = "";
+                    string host = "";
                     try { if (Uri.IsWellFormedUriString(hit.Url, UriKind.Absolute)) host = new Uri(hit.Url).Host; }
                     catch (Exception) { host = ""; }
                     if (!string.IsNullOrEmpty(host)) sb.Append("   来源: ").Append(host).Append('\n');
                     sb.Append("   ").Append(hit.Url).Append('\n');
-                    if (!string.IsNullOrEmpty(hit.Snippet))
+                    string snippet = string.IsNullOrEmpty(hit.Snippet) ? hit.RawContent : hit.Snippet;
+                    if (!string.IsNullOrEmpty(snippet))
                     {
-                        sb.Append("   ").Append(TextUtil.Truncate(WebText.OneLine(hit.Snippet, depth), depth)).Append('\n');
+                        string oneLine = WebText.OneLine(snippet, settings.Depth > 0 ? settings.Depth : int.MaxValue);
+                        sb.Append("   ").Append(settings.Depth > 0 ? TextUtil.Truncate(oneLine, settings.Depth) : oneLine).Append('\n');
                     }
                     index++;
-                    if (index > max) break;
                 }
-
+                if (response.Images.Count > 0)
+                {
+                    sb.Append("\n图片：\n");
+                    foreach (var image in response.Images) sb.Append("- ").Append(image).Append('\n');
+                }
                 return ToolResult.Success(sb.ToString().Trim(),
-                    hits.Count.ToString(CultureInfo.InvariantCulture) + " 条结果");
+                    response.Provider + " · " + response.Results.Count.ToString(CultureInfo.InvariantCulture) + " 条结果");
             }
             catch (OperationCanceledException)
             {
@@ -286,310 +284,16 @@ namespace Yanshuai.Messages.Core
             {
                 return ToolResult.Failure("网络不可用，搜索失败。", "network");
             }
-            catch (Exception ex)
+            catch (SearchProviderException ex)
             {
-                // 把现场带出来：之前 0 结果只回一句"没有找到相关结果"，
-                // 分不清是真没结果还是被同意页/验证码挡住。
-                var detail = ex is InvalidOperationException ? ex.Message : "";
-                return ToolResult.Failure("搜索失败。" + (string.IsNullOrEmpty(detail) ? "" : "（" + detail + "）"), "search");
-            }
-        }
-
-        private sealed class SearchHit
-        {
-            public string Title;
-            public string Url;
-            public string Snippet;
-        }
-
-        /// <summary>
-        /// 归一化模型传上来的市场代码。形如 xx-XX（语言-地区）才收，否则兜底 zh-CN。
-        /// 大小写归一成 zh-CN 这种形式（Bing 的 mkt 参数认这个写法）。
-        /// </summary>
-        private static string NormalizeMarket(string raw)
-        {
-            if (string.IsNullOrWhiteSpace(raw)) return "zh-CN";
-            var text = raw.Trim();
-            var match = Regex.Match(text, "^([A-Za-z]{2})[-_]([A-Za-z]{2})$");
-            if (!match.Success) return "zh-CN";
-            return match.Groups[1].Value.ToLowerInvariant() + "-" + match.Groups[2].Value.ToUpperInvariant();
-        }
-
-        private static HttpRequestSpec MakeSpec(string url, SearchSettings settings)
-        {
-            var spec = new HttpRequestSpec
-            {
-                Method = HttpMethodKind.Get,
-                Url = url,
-                TimeoutSeconds = settings.TimeoutSeconds > 0 ? settings.TimeoutSeconds : 30
-            };
-            var ua = string.IsNullOrEmpty(settings.UserAgent)
-                ? "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36"
-                : settings.UserAgent;
-            spec.AddHeader("User-Agent", ua);
-            spec.AddHeader("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8");
-            return spec;
-        }
-
-        private static async Task<List<SearchHit>> SearchTavilyAsync(
-            ToolContext context, SearchSettings settings, string query, int max, CancellationToken ct)
-        {
-            var url = string.IsNullOrEmpty(settings.BaseUrl) ? "https://api.tavily.com/search" : settings.BaseUrl;
-
-            var body = new Newtonsoft.Json.Linq.JObject
-            {
-                ["query"] = query,
-                ["max_results"] = max,
-                ["search_depth"] = "basic",
-                ["include_answer"] = false
-            };
-            if (!string.IsNullOrEmpty(settings.ApiKey)) body["api_key"] = settings.ApiKey;
-
-            var spec = MakeSpec(url, settings);
-            spec.Method = HttpMethodKind.Post;
-            spec.Body = body.ToString();
-            spec.AddHeader("Content-Type", "application/json");
-
-            var response = await context.Http.SendAsync(spec, ct).ConfigureAwait(false);
-            if (!response.IsSuccess) return new List<SearchHit>();
-
-            var hits = new List<SearchHit>();
-            var root = Newtonsoft.Json.Linq.JObject.Parse(response.Body);
-            var results = root["results"] as Newtonsoft.Json.Linq.JArray;
-            if (results != null)
-            {
-                foreach (var item in results)
-                {
-                    hits.Add(new SearchHit
-                    {
-                        Title = item["title"] != null ? item["title"].ToString() : "",
-                        Url = item["url"] != null ? item["url"].ToString() : "",
-                        Snippet = item["content"] != null ? item["content"].ToString() : ""
-                    });
-                }
-            }
-            return hits;
-        }
-
-        private static async Task<List<SearchHit>> SearchSearxngAsync(
-            ToolContext context, SearchSettings settings, string query, int max, CancellationToken ct)
-        {
-            var baseUrl = settings.BaseUrl;
-            if (string.IsNullOrEmpty(baseUrl)) return new List<SearchHit>();
-
-            var url = baseUrl.TrimEnd('/') + "/search?q=" + Uri.EscapeDataString(query) + "&format=json";
-            var response = await context.Http.SendAsync(MakeSpec(url, settings), ct).ConfigureAwait(false);
-            if (!response.IsSuccess) return new List<SearchHit>();
-
-            var hits = new List<SearchHit>();
-            var root = Newtonsoft.Json.Linq.JObject.Parse(response.Body);
-            var results = root["results"] as Newtonsoft.Json.Linq.JArray;
-            if (results != null)
-            {
-                foreach (var item in results)
-                {
-                    hits.Add(new SearchHit
-                    {
-                        Title = item["title"] != null ? item["title"].ToString() : "",
-                        Url = item["url"] != null ? item["url"].ToString() : "",
-                        Snippet = item["content"] != null ? item["content"].ToString() : ""
-                    });
-                    if (hits.Count >= max) break;
-                }
-            }
-            return hits;
-        }
-
-        private static readonly Regex DdgLink = new Regex(
-            @"<a[^>]+class=""result__a""[^>]+href=""([^""]+)""[^>]*>(.*?)</a>",
-            RegexOptions.IgnoreCase | RegexOptions.Singleline);
-
-        private static readonly Regex DdgSnippet = new Regex(
-            @"class=""result__snippet""[^>]*>(.*?)</a>",
-            RegexOptions.IgnoreCase | RegexOptions.Singleline);
-
-        /// <summary>
-        /// Bing 搜索。**HTML 优先、RSS 兜底**——顺序是实测定下来的：
-        /// RSS 端点（&amp;format=rss）返回的是降级结果，实测搜中文小说名回来的全是
-        /// 学信网/知乎这类无关内容；HTML 页才是正常的相关性排序。
-        /// 设置里的"服务地址"可覆盖（比如指向 cn.bing.com 或自建反代）。
-        /// </summary>
-        private static async Task<List<SearchHit>> SearchBingAsync(
-            ToolContext context, SearchSettings settings, string query, int max, string market, CancellationToken ct)
-        {
-            var baseUrl = string.IsNullOrWhiteSpace(settings.BaseUrl)
-                ? "https://www.bing.com/search"
-                : settings.BaseUrl.Trim().TrimEnd('/');
-            var trace = new StringBuilder();
-
-            // 1) HTML 优先
-            try
-            {
-                var htmlUrl = baseUrl + "?q=" + Uri.EscapeDataString(query)
-                            + "&setlang=" + market + "&mkt=" + market
-                            + "&count=" + (max * 2).ToString(CultureInfo.InvariantCulture);
-                var html = await context.Http.SendAsync(MakeSpec(htmlUrl, settings), ct).ConfigureAwait(false);
-                if (!html.IsSuccess)
-                {
-                    trace.Append("html:HTTP").Append(html.StatusCode.ToString(CultureInfo.InvariantCulture));
-                }
-                else
-                {
-                    var hits = ParseBingHtml(html.Body, max);
-                    if (hits.Count > 0) return hits;
-
-                    // 0 条不一定是"没有结果"——可能是同意页/验证码/改版。带现场回去。
-                    var body = html.Body ?? "";
-                    trace.Append("html:0条/len=").Append(body.Length);
-                    if (body.Length > 0)
-                    {
-                        var text = WebText.HtmlToText(body);
-                        trace.Append(" 开头=").Append(TextUtil.Truncate(WebText.OneLine(text, 100), 100));
-                    }
-                }
+                return ToolResult.Failure(ex.Message, ex.Code);
             }
             catch (Exception ex)
             {
-                trace.Append("html:").Append(ex.GetType().Name);
-            }
-
-            // 2) RSS 兜底（结果质量差，只在 HTML 拿不到时用）
-            try
-            {
-                var rssUrl = baseUrl + "?q=" + Uri.EscapeDataString(query)
-                           + "&format=rss&count=" + (max * 2).ToString(CultureInfo.InvariantCulture)
-                           + "&mkt=" + market + "&setlang=" + market;
-                var rss = await context.Http.SendAsync(MakeSpec(rssUrl, settings), ct).ConfigureAwait(false);
-                if (!rss.IsSuccess)
-                {
-                    trace.Append(" rss:HTTP").Append(rss.StatusCode.ToString(CultureInfo.InvariantCulture));
-                }
-                else
-                {
-                    var hits = ParseBingRss(rss.Body, max);
-                    if (hits.Count > 0) return hits;
-                    trace.Append(" rss:0条/len=").Append((rss.Body ?? "").Length);
-                }
-            }
-            catch (Exception ex)
-            {
-                trace.Append(" rss:").Append(ex.GetType().Name);
-            }
-
-            throw new InvalidOperationException("Bing 未返回可解析结果（" + trace.ToString().Trim() + "）");
-        }
-        /// <summary>Bing RSS：&lt;item&gt;&lt;title&gt;/&lt;link&gt;/&lt;description&gt;。</summary>
-        private static List<SearchHit> ParseBingRss(string xml, int max)
-        {
-            var hits = new List<SearchHit>();
-            if (string.IsNullOrEmpty(xml)) return hits;
-            try
-            {
-                var document = System.Xml.Linq.XDocument.Parse(xml);
-                foreach (var item in document.Descendants().Where(e => e.Name.LocalName == "item"))
-                {
-                    if (hits.Count >= max) break;
-                    string title = "", link = "", description = "";
-                    foreach (var element in item.Elements())
-                    {
-                        var name = element.Name.LocalName;
-                        if (name == "title") title = element.Value;
-                        else if (name == "link") link = element.Value;
-                        else if (name == "description") description = element.Value;
-                    }
-                    if (string.IsNullOrEmpty(link)) continue;
-                    // description 里带 HTML 标签，先转纯文本
-                    var snippet = WebText.HtmlToText(WebText.DecodeEntities(description));
-                    hits.Add(new SearchHit
-                    {
-                        Title = WebText.DecodeEntities(title).Trim(),
-                        Url = link.Trim(),
-                        Snippet = snippet
-                    });
-                }
-            }
-            catch (Exception)
-            {
-                // RSS 解析失败：返回空，由调用方退回 HTML
-            }
-            return hits;
-        }
-        private static List<SearchHit> ParseBingHtml(string html, int max)
-        {
-            var hits = new List<SearchHit>();
-            if (string.IsNullOrEmpty(html)) return hits;
-
-            foreach (Match block in Regex.Matches(html, "<li[^>]*class=\"[^\"]*b_algo[^\"]*\"[^>]*>(.*?)</li>",
-                       RegexOptions.Singleline | RegexOptions.IgnoreCase))
-            {
-                if (hits.Count >= max) break;
-                var inner = block.Groups[1].Value;
-
-                var link = Regex.Match(inner, "<h2[^>]*>\\s*<a[^>]*href=\"([^\"]+)\"[^>]*>(.*?)</a>",
-                    RegexOptions.Singleline | RegexOptions.IgnoreCase);
-                if (!link.Success) continue;
-
-                var url = WebText.DecodeEntities(link.Groups[1].Value).Trim();
-                if (string.IsNullOrEmpty(url)) continue;
-                if (url.StartsWith("javascript:", StringComparison.OrdinalIgnoreCase)) continue;
-
-                var title = WebText.DecodeEntities(Regex.Replace(link.Groups[2].Value, "<[^>]+>", "")).Trim();
-                var snippet = "";
-                var snip = Regex.Match(inner, "<p[^>]*>(.*?)</p>", RegexOptions.Singleline | RegexOptions.IgnoreCase);
-                if (snip.Success) snippet = WebText.DecodeEntities(Regex.Replace(snip.Groups[1].Value, "<[^>]+>", "")).Trim();
-
-                hits.Add(new SearchHit { Title = title, Url = url, Snippet = snippet });
-            }
-            return hits;
-        }
-        private static async Task<List<SearchHit>> SearchDuckDuckGoAsync(
-            ToolContext context, SearchSettings settings, string query, int max, CancellationToken ct)
-        {
-            var url = "https://html.duckduckgo.com/html/?q=" + Uri.EscapeDataString(query);
-            var response = await context.Http.SendAsync(MakeSpec(url, settings), ct).ConfigureAwait(false);
-            if (!response.IsSuccess) return new List<SearchHit>();
-
-            var html = response.Body ?? "";
-            var links = DdgLink.Matches(html);
-            var snippets = DdgSnippet.Matches(html);
-            var hits = new List<SearchHit>();
-
-            for (int i = 0; i < links.Count && hits.Count < max; i++)
-            {
-                var href = WebText.DecodeEntities(links[i].Groups[1].Value);
-                href = UnwrapDdgRedirect(href);
-                if (string.IsNullOrEmpty(href) || href.IndexOf("duckduckgo.com", StringComparison.OrdinalIgnoreCase) >= 0) continue;
-
-                hits.Add(new SearchHit
-                {
-                    Title = WebText.HtmlToText(links[i].Groups[2].Value),
-                    Url = href,
-                    Snippet = i < snippets.Count ? WebText.HtmlToText(snippets[i].Groups[1].Value) : ""
-                });
-            }
-
-            return hits;
-        }
-
-        /// <summary>DuckDuckGo 的跳转链接里藏着真实地址（uddg 参数）。</summary>
-        private static string UnwrapDdgRedirect(string href)
-        {
-            if (string.IsNullOrEmpty(href)) return href;
-            int idx = href.IndexOf("uddg=", StringComparison.Ordinal);
-            if (idx < 0) return href;
-
-            var value = href.Substring(idx + 5);
-            int amp = value.IndexOf('&');
-            if (amp >= 0) value = value.Substring(0, amp);
-            try
-            {
-                return Uri.UnescapeDataString(value);
-            }
-            catch (Exception)
-            {
-                return href;
+                return ToolResult.Failure("搜索失败（" + ex.GetType().Name + "）。", "search");
             }
         }
+
     }
 
     public sealed class FetchPageTool : ToolBase
@@ -620,9 +324,9 @@ namespace Yanshuai.Messages.Core
                 return ToolResult.Failure("只支持 http 与 https。");
             }
             if (IsBlocked(uri.Host))
-            {
                 return ToolResult.Failure("这个域名不允许抓取（服务端会拒绝），请换一个来源。");
-            }
+            if (await IsPrivateHostAsync(uri.DnsSafeHost, ct).ConfigureAwait(false))
+                return ToolResult.Failure("不允许抓取本机、局域网或其他内网地址。");
 
             var settings = context.Search ?? new SearchSettings();
             if (!settings.AllowFetchPage)
@@ -636,7 +340,9 @@ namespace Yanshuai.Messages.Core
                 {
                     Method = HttpMethodKind.Get,
                     Url = uri.ToString(),
-                    TimeoutSeconds = settings.TimeoutSeconds > 0 ? settings.TimeoutSeconds : 30
+                    TimeoutSeconds = settings.TimeoutSeconds > 0 ? settings.TimeoutSeconds : 30,
+                    FollowRedirects = false,
+                    MaxResponseBytes = 4 * 1024 * 1024
                 };
                 spec.AddHeader("User-Agent", string.IsNullOrEmpty(settings.UserAgent)
                     ? "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36"
@@ -663,9 +369,9 @@ namespace Yanshuai.Messages.Core
             {
                 throw;
             }
-            catch (Exception)
+            catch (Exception ex)
             {
-                return ToolResult.Failure("抓取失败。");
+                return ToolResult.Failure("抓取失败：" + ex.Message);
             }
         }
 
@@ -682,6 +388,41 @@ namespace Yanshuai.Messages.Core
                 if (c < 32 || (c >= 127 && c < 160)) control++;
             }
             return control * 10 > check;
+        }
+
+        private static async Task<bool> IsPrivateHostAsync(string host, CancellationToken ct)
+        {
+            if (string.IsNullOrWhiteSpace(host)) return true;
+            string lower = host.Trim().ToLowerInvariant();
+            if (lower == "localhost" || lower.EndsWith(".localhost", StringComparison.Ordinal)
+                || lower.EndsWith(".local", StringComparison.Ordinal) || lower == "0.0.0.0") return true;
+            IPAddress literal;
+            if (IPAddress.TryParse(lower.Trim('[', ']'), out literal)) return IsPrivateAddress(literal);
+            try
+            {
+                var addresses = await Dns.GetHostAddressesAsync(lower).ConfigureAwait(false);
+                if (addresses == null || addresses.Length == 0) return true;
+                foreach (var address in addresses) if (IsPrivateAddress(address)) return true;
+                return false;
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception) { return true; }
+        }
+
+        private static bool IsPrivateAddress(IPAddress address)
+        {
+            if (address == null || IPAddress.IsLoopback(address)) return true;
+            var bytes = address.GetAddressBytes();
+            if (address.AddressFamily == AddressFamily.InterNetwork)
+            {
+                return bytes[0] == 0 || bytes[0] == 10 || bytes[0] == 127
+                    || (bytes[0] == 169 && bytes[1] == 254)
+                    || (bytes[0] == 172 && bytes[1] >= 16 && bytes[1] <= 31)
+                    || (bytes[0] == 192 && bytes[1] == 168)
+                    || (bytes[0] == 100 && bytes[1] >= 64 && bytes[1] <= 127)
+                    || bytes[0] >= 224;
+            }
+            return address.IsIPv6LinkLocal || address.IsIPv6SiteLocal || address.IsIPv6Multicast || bytes[0] == 0;
         }
 
         private static bool IsBlocked(string host)
@@ -822,15 +563,22 @@ namespace Yanshuai.Messages.Core
 
             try
             {
-                return await new McpClient(context.Http, server).CallAsync(toolName, args, ct).ConfigureAwait(false);
+                if (context.McpClients == null) context.McpClients = new Dictionary<string, McpClient>();
+                McpClient client;
+                if (!context.McpClients.TryGetValue(server.Id, out client) || client == null)
+                {
+                    client = new McpClient(context.Http, server);
+                    context.McpClients[server.Id] = client;
+                }
+                return await client.CallAsync(toolName, args, ct).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {
                 throw;
             }
-            catch (Exception)
+            catch (Exception ex)
             {
-                return ToolResult.Failure("MCP 调用失败。");
+                return ToolResult.Failure("MCP 调用失败：" + ex.Message);
             }
         }
     }
@@ -857,7 +605,7 @@ namespace Yanshuai.Messages.Core
                 sb.Append("- ").Append(server.Name).Append("（").Append(server.Transport).Append("）");
                 if (server.Tools != null && server.Tools.Count > 0)
                 {
-                    sb.Append("：").Append(string.Join("、", server.Tools.Where(name => !server.DisabledTools.Contains(name)).ToArray()));
+                    sb.Append("：").Append(string.Join("、", server.Tools.Where(name => server.DisabledTools == null || !server.DisabledTools.Contains(name)).ToArray()));
                 }
                 sb.Append('\n');
             }
@@ -870,30 +618,39 @@ namespace Yanshuai.Messages.Core
     public sealed class SkillTool : ToolBase
     {
         public override string Name { get { return "skill_use"; } }
-        public override string Description { get { return "启用一个技能模板，把它的内容作为本次回答的额外要求。"; } }
+        public override string Description { get { return "按需激活或停用一个技能。激活后，后续模型请求会按技能模式注入其完整内容；本轮结束自动退出。"; } }
         public override ToolGroup Group { get { return ToolGroup.Agent; } }
 
         protected override void DescribeParams(ToolSchema schema)
         {
-            schema.Param("name", "string", "技能名称", true);
+            schema.Param("name", "string", "技能名称或 ID", true);
+            schema.Param("enabled", "boolean", "true 激活，false 停用；省略为 true", false);
         }
 
         public override Task<ToolResult> InvokeAsync(string argumentsJson, ToolContext context, CancellationToken ct)
         {
+            if (context == null) return Task.FromResult(ToolResult.Failure("内部错误：缺少执行上下文。"));
             var name = ToolArguments.GetString(argumentsJson, "name", "");
             if (string.IsNullOrWhiteSpace(name)) return Task.FromResult(ToolResult.Failure("请给出技能名称。"));
             if (context.Skills == null || context.Skills.Count == 0)
-            {
                 return Task.FromResult(ToolResult.Failure("当前没有可用技能。"));
-            }
+            bool enable = ToolArguments.GetBool(argumentsJson, "enabled", true);
+            if (context.ActiveSkills == null) context.ActiveSkills = new List<SkillDefinition>();
 
             foreach (var skill in context.Skills)
             {
                 if (!skill.Enabled) continue;
-                if (!string.Equals(skill.Name, name, StringComparison.OrdinalIgnoreCase)) continue;
-                return Task.FromResult(ToolResult.Success("已启用技能《" + skill.Name + "》。\n" + skill.Content));
+                if (!string.Equals(skill.Name, name, StringComparison.OrdinalIgnoreCase)
+                    && !string.Equals(skill.Id, name, StringComparison.Ordinal)) continue;
+                if (!enable)
+                {
+                    context.ActiveSkills.RemoveAll(x => x != null && x.Id == skill.Id);
+                    return Task.FromResult(ToolResult.Success("已停用技能《" + skill.Name + "》。"));
+                }
+                if (!context.ActiveSkills.Any(x => x != null && x.Id == skill.Id)) context.ActiveSkills.Add(skill);
+                return Task.FromResult(ToolResult.Success("已激活技能《" + skill.Name + "》（"
+                    + (string.IsNullOrEmpty(skill.Mode) ? "prefix" : skill.Mode) + "）。后续请求将注入技能内容。"));
             }
-
             return Task.FromResult(ToolResult.Failure("找不到这个技能：" + name));
         }
     }

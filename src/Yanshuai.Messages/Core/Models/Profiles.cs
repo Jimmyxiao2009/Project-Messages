@@ -103,6 +103,16 @@ namespace Yanshuai.Messages.Core
             }
         }
 
+        [JsonIgnore]
+        public bool IsResponses
+        {
+            get
+            {
+                return !IsAnthropic && !IsGemini
+                    && (EffectiveUrl ?? "").TrimEnd('/').EndsWith("/responses", StringComparison.OrdinalIgnoreCase);
+            }
+        }
+
         /// <summary>凭据存储键。</summary>
         [JsonIgnore]
         public string SecretKey

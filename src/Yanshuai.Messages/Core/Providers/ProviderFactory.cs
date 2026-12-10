@@ -20,6 +20,7 @@ namespace Yanshuai.Messages.Core
             {
                 if (api.IsGemini) return new GeminiChatProvider(http, log);
                 if (api.IsAnthropic) return new AnthropicChatProvider(http, log);
+                if (api.IsResponses) return new OpenAiResponsesProvider(http, log);
             }
             return new OpenAiChatProvider(http, log);
         }

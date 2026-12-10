@@ -16,10 +16,23 @@ namespace Yanshuai.Messages.Core
         [JsonProperty("provider")] public string Provider { get; set; } = "bing";
 
         [JsonProperty("baseUrl")] public string BaseUrl { get; set; } = "";
+        /// <summary>按搜索源分别保存地址，避免从 Bing 切到 Tavily 后误用旧端点。</summary>
+        [JsonProperty("providerBaseUrls")] public Dictionary<string, string> ProviderBaseUrls { get; set; } = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
         [JsonProperty("maxResults")] public int MaxResults { get; set; } = 5;
 
         /// <summary>每条结果的正文截断字数：2000 / 8000 / 0（不限）。</summary>
         [JsonProperty("depth")] public int Depth { get; set; } = 2000;
+
+        // Tavily 请求选项。保留旧字段，旧设置文件反序列化后自动取默认值。
+        [JsonProperty("tavilyDepth")] public string TavilyDepth { get; set; } = "basic";
+        [JsonProperty("topic")] public string Topic { get; set; } = "general";
+        [JsonProperty("timeRange")] public string TimeRange { get; set; } = "";
+        [JsonProperty("includeDomains")] public string IncludeDomains { get; set; } = "";
+        [JsonProperty("excludeDomains")] public string ExcludeDomains { get; set; } = "";
+        [JsonProperty("includeAnswer")] public bool IncludeAnswer { get; set; }
+        [JsonProperty("includeImages")] public bool IncludeImages { get; set; }
+        [JsonProperty("includeRawContent")] public bool IncludeRawContent { get; set; }
 
         [JsonProperty("userAgent")] public string UserAgent { get; set; } = "";
 
@@ -33,6 +46,24 @@ namespace Yanshuai.Messages.Core
         [JsonProperty("allowFetchPage")] public bool AllowFetchPage { get; set; }
 
         [JsonProperty("timeoutSeconds")] public int TimeoutSeconds { get; set; } = 30;
+
+        public string GetBaseUrl(string provider)
+        {
+            if (ProviderBaseUrls != null && ProviderBaseUrls.Count > 0)
+            {
+                string value;
+                if (ProviderBaseUrls.TryGetValue(provider ?? "", out value)) return value == null ? "" : value.Trim();
+                return "";
+            }
+            return BaseUrl ?? "";
+        }
+
+        public void SetBaseUrl(string provider, string value)
+        {
+            if (ProviderBaseUrls == null) ProviderBaseUrls = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            ProviderBaseUrls[provider ?? ""] = value ?? "";
+            BaseUrl = value ?? "";
+        }
     }
 
     /// <summary>指向某个 Provider 下的某个模型。两项都非空才算"已指定"。</summary>
@@ -132,6 +163,16 @@ namespace Yanshuai.Messages.Core
             if (DefaultAppearance == null) DefaultAppearance = new AppearanceOptions();
             if (AuthorizedFolders == null) AuthorizedFolders = new List<AuthorizedFolder>();
             if (Search == null) Search = new SearchSettings();
+            if (Search.ProviderBaseUrls == null) Search.ProviderBaseUrls = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            if (string.IsNullOrWhiteSpace(Search.Provider)) Search.Provider = "bing";
+            Search.Provider = Search.Provider.Trim().ToLowerInvariant();
+            if (Search.ProviderBaseUrls.Count == 0 && !string.IsNullOrWhiteSpace(Search.BaseUrl))
+                Search.ProviderBaseUrls[Search.Provider] = Search.BaseUrl.Trim();
+            if (string.IsNullOrWhiteSpace(Search.TavilyDepth)) Search.TavilyDepth = "basic";
+            if (string.IsNullOrWhiteSpace(Search.Topic)) Search.Topic = "general";
+            if (Search.TimeRange == null) Search.TimeRange = "";
+            if (Search.IncludeDomains == null) Search.IncludeDomains = "";
+            if (Search.ExcludeDomains == null) Search.ExcludeDomains = "";
             if (AssistantModel == null) AssistantModel = new ModelRef();
             if (SpeechModel == null) SpeechModel = new ModelRef();
             if (Mega == null) Mega = new MegaSettings();

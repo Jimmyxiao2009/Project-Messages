@@ -121,6 +121,7 @@ namespace Yanshuai.Messages.Core
 
         public string Content { get { return _content.ToString(); } }
         public string Reasoning { get { return _reasoning.ToString(); } }
+        public string ReasoningSignature { get; set; } = "";
 
         public void AppendContent(string delta)
         {

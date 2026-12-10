@@ -297,6 +297,8 @@ namespace Yanshuai.Messages.Tests
         public readonly List<HttpRequestSpec> Requests = new List<HttpRequestSpec>();
         public string NextBody = "{}";
         public int NextStatus = 200;
+        public Dictionary<string, string> NextHeaders = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        public byte[] NextBytes;
         public List<string> NextStreamLines = new List<string>();
         public Exception ThrowOnSend;
 
@@ -308,7 +310,9 @@ namespace Yanshuai.Messages.Tests
             {
                 StatusCode = NextStatus,
                 Body = NextBody,
-                ContentType = "application/json"
+                BodyBytes = NextBytes,
+                ContentType = "application/json",
+                Headers = NextHeaders
             });
         }
 

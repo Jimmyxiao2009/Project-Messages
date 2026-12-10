@@ -107,6 +107,7 @@ namespace Yanshuai.Messages.Core
 
         /// <summary>响应是二进制（如音频）。成功时内容放在 HttpResponseSpec.BodyBytes，Body 为空。</summary>
         public bool ExpectBinary { get; set; }
+        public bool FollowRedirects { get; set; } = true;
         public int MaxResponseBytes { get; set; }
 
         public HttpRequestSpec()
@@ -158,6 +159,7 @@ namespace Yanshuai.Messages.Core
     {
         bool IsAvailable { get; }
         int Dimensions { get; }
+        string Id { get; }
         Task<float[]> EmbedAsync(string text, CancellationToken ct);
     }
 
@@ -226,6 +228,21 @@ namespace Yanshuai.Messages.Core
         {
             get { return Values.Count == 0 ? string.Empty : string.Join(", ", Values); }
         }
+    }
+
+    public sealed class PermissionChoice
+    {
+        public bool Allowed { get; set; }
+        public bool Remember { get; set; }
+        public static PermissionChoice Deny() { return new PermissionChoice(); }
+        public static PermissionChoice Once() { return new PermissionChoice { Allowed = true }; }
+        public static PermissionChoice Always() { return new PermissionChoice { Allowed = true, Remember = true }; }
+    }
+
+    /// <summary>支持“仅本次 / 始终允许”两种审批选择的界面。</summary>
+    public interface IPermissionChoiceInteraction
+    {
+        Task<PermissionChoice> ConfirmPermissionChoiceAsync(ToolPermissionRequest request, CancellationToken ct);
     }
 
     public interface IUserInteraction

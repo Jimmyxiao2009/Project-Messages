@@ -25,8 +25,15 @@ namespace Yanshuai.Messages.Tests
             RegisterStorage();
             RegisterTimeline();
             RegisterProviders();
+            SearchProviderTests.Register();
+            WebFetchSecurityTests.Register();
+            SkillRuntimeTests.Register();
+            MemorySettingsTests.Register();
+            ConversationSettingsTests.Register();
+            WorkspaceSearchTests.Register();
             RegisterPrompt();
             RegisterPermissions();
+            PermissionIsolationTests.Register();
             RegisterSettingsModel();
             AgentTests.Register();
             FeatureTests.Register();
@@ -41,7 +48,11 @@ namespace Yanshuai.Messages.Tests
             Feature8Tests.Register();
             Feature9Tests.Register();
             ManagementTests.Register();
+            McpIntegrationTests.Register();
+            ResponsesProviderTests.Register();
+            ProviderContinuationTests.Register();
             PythonPackageTests.Register();
+            PythonRuntimeProtocolTests.Register();
             MegaAccountTests.Register();
             ProviderModelTests.Register();
             Feature10Tests.Register();

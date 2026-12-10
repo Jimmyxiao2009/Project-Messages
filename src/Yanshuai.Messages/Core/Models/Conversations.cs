@@ -37,6 +37,7 @@ namespace Yanshuai.Messages.Core
         [JsonProperty("id")] public string Id { get; set; } = "";
         [JsonProperty("name")] public string Name { get; set; } = "";
         [JsonProperty("args")] public string ArgumentsJson { get; set; } = "";
+        [JsonProperty("thoughtSignature")] public string ThoughtSignature { get; set; } = "";
         /// <summary>结果预览（截断过），供重建轨迹用；完整结果在对应的 tool 消息里。</summary>
         [JsonProperty("preview")] public string ResultPreview { get; set; } = "";
         [JsonProperty("ok")] public bool Ok { get; set; } = true;
@@ -84,6 +85,8 @@ namespace Yanshuai.Messages.Core
 
         /// <summary>思维链原文。工具循环的每一轮都要带上，否则 DeepSeek-R1 这类模型多轮会断推理。</summary>
         [JsonProperty("reasoning")] public string Reasoning { get; set; } = "";
+        [JsonProperty("reasoningSignature")] public string ReasoningSignature { get; set; } = "";
+        [JsonProperty("reasoningState")] public string ReasoningState { get; set; } = "";
 
         /// <summary>assistant 这一轮发起的工具调用。</summary>
         [JsonProperty("toolCalls")] public List<ToolCallRecord> ToolCalls { get; set; }
@@ -233,6 +236,19 @@ namespace Yanshuai.Messages.Core
         /// </summary>
         [JsonProperty("apiProfileId")] public string ModelApiProfileId { get; set; } = "";
         [JsonProperty("modelOverride")] public string ModelOverride { get; set; } = "";
+        /// <summary>会话级推理强度；空表示跟随档案。</summary>
+        [JsonProperty("reasoningOverride")] public string ReasoningOverride { get; set; } = "";
+
+        /// <summary>会话级权限；null 表示使用档案默认。打开详情页不会重置它。</summary>
+        [JsonProperty("permissionOverride")] public ToolPermissionLevel? PermissionOverride { get; set; }
+        /// <summary>会话级脚本开关；null 表示跟随档案。</summary>
+        [JsonProperty("scriptEnabledOverride")] public bool? ScriptEnabledOverride { get; set; }
+        /// <summary>会话禁用的内置工具名。</summary>
+        [JsonProperty("disabledTools")] public List<string> DisabledTools { get; set; }
+        /// <summary>会话级 MCP 选择；null 跟随档案，空列表表示本会话不启用。</summary>
+        [JsonProperty("mcpServerIds")] public List<string> McpServerIds { get; set; }
+        /// <summary>会话级技能选择；null 跟随档案，空列表表示本会话不启用。</summary>
+        [JsonProperty("skillIds")] public List<string> SkillIds { get; set; }
 
         /// <summary>会话级人设覆盖（档案允许时生效）。</summary>
         [JsonProperty("systemPromptOverride")] public string SystemPromptOverride { get; set; } = "";
@@ -266,6 +282,7 @@ namespace Yanshuai.Messages.Core
             if (LastUsage == null) LastUsage = new UsageInfo();
             if (Variants == null) Variants = new Dictionary<string, List<Message>>(StringComparer.Ordinal);
             if (Members == null) Members = new List<GroupMember>();
+            if (DisabledTools == null) DisabledTools = new List<string>();
             if (Suggestions == null) Suggestions = new List<string>();
             if (TitleSource == null) TitleSource = "";
             if (SuggestionsFor == null) SuggestionsFor = "";

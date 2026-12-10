@@ -24,12 +24,13 @@ namespace Yanshuai.Messages.Ui.Pages
         public Func<Profile, Conversation, Task> OpenChat { get; set; }
         public Func<bool> IsRunning { get; set; }
         public Action<Attachment> AddAttachment { get; set; }
+        public string HighlightMessageId { get; set; } = "";
 
         public PageContext With(string section, object item)
         {
             return new PageContext { Services = Services, Profile = Profile, Conversation = Conversation,
                 Section = section, Item = item, Close = Close, SwitchServices = SwitchServices, OpenChat = OpenChat,
-                IsRunning = IsRunning, AddAttachment = AddAttachment };
+                IsRunning = IsRunning, AddAttachment = AddAttachment, HighlightMessageId = HighlightMessageId };
         }
     }
 

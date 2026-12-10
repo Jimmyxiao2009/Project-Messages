@@ -208,13 +208,30 @@ namespace Yanshuai.Messages.Ui
         {
             if (_sending) throw new InvalidOperationException("请先等当前会话完成。");
             if (profile == null || conversation == null) throw new InvalidOperationException("会话已不存在。");
+            string highlight = _detailContext != null ? _detailContext.HighlightMessageId : "";
+            if (_detailContext != null) _detailContext.HighlightMessageId = "";
             DetailFrame.Visibility = Visibility.Collapsed; DetailFrame.Content = null; DetailFrame.BackStack.Clear(); DetailFrame.ForwardStack.Clear();
             await _services.OpenProfileAsync(profile); await _services.Chat.OpenConversationAsync(conversation);
             await ShowChatAsync();
+            if (!string.IsNullOrEmpty(highlight)) await HighlightMessageAsync(highlight);
             if (_services.Chat.IsDraft) return;
             _services.Workspace.Settings.LastProfileId = profile.Id;
             _services.Workspace.Settings.LastConversationId = conversation.Id;
             await _services.Workspace.SaveSettingsAsync();
+        }
+
+        private async Task HighlightMessageAsync(string messageId)
+        {
+            var conversation = _services.Chat.Conversation;
+            if (conversation == null || string.IsNullOrEmpty(messageId)) return;
+            var projected = TimelineProjector.Project(conversation, false, _liveSteps);
+            int index = projected.FindIndex(row => row.Source != null && row.Source.MessageId == messageId);
+            if (index < 0) return;
+            _historyLimit = Math.Max(_historyLimit, projected.Count - index + 5);
+            _followTail = false;
+            await RenderAsync();
+            var target = _rows.FirstOrDefault(vm => vm.Row.Source != null && vm.Row.Source.MessageId == messageId);
+            if (target != null) TimelineList.ScrollIntoView(target);
         }
 
         private void PageLink_Click(object sender, RoutedEventArgs e)

@@ -343,6 +343,8 @@ namespace Yanshuai.Messages.Tests
                     server.Enqueue(new FakeTurn { Content = "你好，我是言枢。", Reasoning = "先打个招呼" });
 
                     var env = BuildEnv(server, false);
+                    Check.False(env.Profile.Tools.ToolsEnabled, "测试档案应关闭工具");
+                    Check.EqualInt(0, env.Chat.Registry.Resolve(env.Profile).Count, "关闭工具后可用工具应为空");
                     var result = env.Chat.SendAsync("在吗", null, new AgentObserver(), CancellationToken.None).Result;
 
                     Check.True(result.Outcome == AgentOutcome.Completed,
@@ -361,8 +363,10 @@ namespace Yanshuai.Messages.Tests
                         "请求体里要求流式（诊断用：确认假服务确实按 SSE 回）");
                     Check.True(server.BodyAt(0).IndexOf("\"stream\":true", StringComparison.Ordinal) >= 0,
                         "请求体里要求流式");
-                    Check.False(server.BodyAt(0).IndexOf("\"tools\":", StringComparison.Ordinal) >= 0,
-                        "关工具时不该带工具定义");
+                    int toolsIndex = server.BodyAt(0).IndexOf("\"tools\":", StringComparison.Ordinal);
+                    Check.False(toolsIndex >= 0,
+                        "关工具时不该带工具定义；tools 下标=" + toolsIndex
+                        + " 片段=" + (toolsIndex >= 0 ? TextUtil.Truncate(server.BodyAt(0).Substring(Math.Max(0, toolsIndex - 40)), 240) : "无"));
 
                     // 落盘检查
                     Check.True(env.Store.Peek("test/conversations/" + env.Conversation.Id + ".json") != null,
@@ -544,6 +548,26 @@ namespace Yanshuai.Messages.Tests
             });
 
             // ═════════════ 密钥卫生 ═════════════
+            Runner.Add("端到端", "群聊发言人选择进入真实模型请求", delegate
+            {
+                using (var server = new FakeModelServer())
+                {
+                    server.Enqueue(new FakeTurn { Content = "群聊回复" });
+                    var env = BuildEnv(server, false, "openai", false);
+                    var second = env.Workspace.CreateProfileAsync("第二角色", "second").GetAwaiter().GetResult();
+                    second.Persona.SystemPrompt = "SECOND_PERSONA";
+                    env.Workspace.SaveProfileAsync(second).GetAwaiter().GetResult();
+                    env.Conversation.Members.Add(new GroupMember { ProfileId = env.Profile.Id, Name = "第一角色", Order = 0 });
+                    env.Conversation.Members.Add(new GroupMember { ProfileId = second.Id, Name = "第二角色", Order = 1 });
+                    env.Conversation.GroupReplyMode = GroupReplyModes.RoundRobin;
+                    env.Workspace.SaveConversationAsync(env.Profile.Slug, env.Conversation).GetAwaiter().GetResult();
+                    var result = env.Chat.SendAsync("你好", null, new AgentObserver(), CancellationToken.None).GetAwaiter().GetResult();
+                    Check.True(result.Outcome == AgentOutcome.Completed, "群聊发送完成");
+                    Check.Contains(server.BodyAt(0), "第一角色", "首轮指定第一角色");
+                    Check.Contains(server.BodyAt(0), "SECOND_PERSONA", "第二角色人设进入群提示词");
+                }
+            });
+
             Runner.Add("端到端", "密钥只在请求头里，不进配置文件", delegate
             {
                 using (var server = new FakeModelServer())

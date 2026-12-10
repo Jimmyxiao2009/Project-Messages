@@ -11,10 +11,11 @@ using Yanshuai.Messages.Core;
 
 namespace Yanshuai.Messages.Platform
 {
-    public sealed class UwpInteraction : IUserInteraction
+    public sealed class UwpInteraction : IUserInteraction, IPermissionChoiceInteraction
     {
         /// <summary>请求批准一个敏感操作。返回 true 表示允许。</summary>
         public Func<ToolPermissionRequest, CancellationToken, Task<bool>> PermissionHandler { get; set; }
+        public Func<ToolPermissionRequest, CancellationToken, Task<PermissionChoice>> PermissionChoiceHandler { get; set; }
 
         /// <summary>向用户提问。返回按 Id 对应的答案。</summary>
         public Func<IReadOnlyList<AskQuestion>, CancellationToken, Task<IReadOnlyList<AskAnswer>>> AskHandler { get; set; }
@@ -28,6 +29,16 @@ namespace Yanshuai.Messages.Platform
                 return Task.FromResult(false);
             }
             return handler(request, ct);
+        }
+
+        public Task<PermissionChoice> ConfirmPermissionChoiceAsync(ToolPermissionRequest request, CancellationToken ct)
+        {
+            var handler = PermissionChoiceHandler;
+            if (handler != null) return handler(request, ct);
+            var legacy = PermissionHandler;
+            if (legacy == null) return Task.FromResult(PermissionChoice.Deny());
+            return legacy(request, ct).ContinueWith(task => task.Result ? PermissionChoice.Always() : PermissionChoice.Deny(),
+                CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
         }
 
         public Task<IReadOnlyList<AskAnswer>> AskAsync(IReadOnlyList<AskQuestion> questions, CancellationToken ct)

@@ -67,6 +67,7 @@
 
     <AppxManifest Include="Package.appxmanifest" />
     <Content Include="Assets\*.png" />
+    <Content Include="Assets\notify.wav" />
     <Content Include="Properties\Default.rd.xml" />
 
     <!-- 手机上的状态栏 API -->
