@@ -389,7 +389,7 @@ namespace Yanshuai.Messages.Tests
                     server.Enqueue(first);
                     server.Enqueue(new FakeTurn { Content = "现在是下午。" });
 
-                    var env = BuildEnv(server, true);
+                    var env = BuildEnv(server, true, "openai", false);
                     var result = env.Chat.SendAsync("几点了", null, new AgentObserver(), CancellationToken.None).Result;
 
                     Check.Equal(AgentOutcome.Completed, result.Outcome, "应当完成");
@@ -468,7 +468,7 @@ namespace Yanshuai.Messages.Tests
             });
 
             // ═════════════ 审批拦截 ═════════════
-            Runner.Add("端到端", "敏感工具被拒：文件真的没写，拒绝说明回给模型", delegate
+            Runner.Add("端到端", "敏感工具被拒：工具真的没执行，拒绝说明回给模型", delegate
             {
                 using (var server = new FakeModelServer())
                 {
@@ -476,27 +476,27 @@ namespace Yanshuai.Messages.Tests
                     first.ToolCalls.Add(new ToolCallRequest
                     {
                         Id = "call_w",
-                        Name = "write_file",
-                        ArgumentsJson = "{\"path\":\"a.md\",\"content\":\"秘密内容\"}"
+                        Name = "read_image",
+                        ArgumentsJson = "{\"path\":\"a.png\"}"
                     });
                     server.Enqueue(first);
-                    server.Enqueue(new FakeTurn { Content = "那我先不写了。" });
+                    server.Enqueue(new FakeTurn { Content = "那我先不读了。" });
 
-                    var env = BuildEnv(server, true);
+                    var env = BuildEnv(server, true, "openai", false);
                     env.Interaction.ApproveResult = false;
 
-                    var result = env.Chat.SendAsync("写个文件", null, new AgentObserver(), CancellationToken.None).Result;
+                    var result = env.Chat.SendAsync("读张图片", null, new AgentObserver(), CancellationToken.None).Result;
 
                     Check.Equal(AgentOutcome.Completed, result.Outcome, "仍然正常收尾");
                     Check.EqualInt(1, env.Interaction.ConfirmCalls, "弹了一次审批");
-                    Check.True(env.Store.Peek("test/files/a.md") == null, "文件没有被写");
+                    Check.EqualInt(0, env.SensitiveTool.Calls, "工具没有被执行");
 
                     Check.True(server.BodyAt(1).IndexOf("拒绝", StringComparison.Ordinal) >= 0,
                         "拒绝说明回给了模型");
                 }
             });
 
-            Runner.Add("端到端", "批准后敏感工具真的写文件", delegate
+            Runner.Add("端到端", "批准后敏感工具真的执行", delegate
             {
                 using (var server = new FakeModelServer())
                 {
@@ -504,18 +504,18 @@ namespace Yanshuai.Messages.Tests
                     first.ToolCalls.Add(new ToolCallRequest
                     {
                         Id = "call_w",
-                        Name = "write_file",
-                        ArgumentsJson = "{\"path\":\"notes.md\",\"content\":\"写入的内容\"}"
+                        Name = "read_image",
+                        ArgumentsJson = "{\"path\":\"notes.png\"}"
                     });
                     server.Enqueue(first);
-                    server.Enqueue(new FakeTurn { Content = "写好了。" });
+                    server.Enqueue(new FakeTurn { Content = "读好了。" });
 
-                    var env = BuildEnv(server, true);
+                    var env = BuildEnv(server, true, "openai", false);
                     env.Interaction.ApproveResult = true;
 
-                    env.Chat.SendAsync("写个文件", null, new AgentObserver(), CancellationToken.None).Wait();
+                    env.Chat.SendAsync("读张图片", null, new AgentObserver(), CancellationToken.None).Wait();
 
-                    Check.Equal("写入的内容", env.Store.Peek("test/files/notes.md"), "文件写进去了");
+                    Check.EqualInt(1, env.SensitiveTool.Calls, "批准后工具真的执行了");
                 }
             });
 
@@ -526,7 +526,7 @@ namespace Yanshuai.Messages.Tests
                 {
                     server.Enqueue(new FakeTurn { Content = "这是 Anthropic 的回答。", Reasoning = "想一下" });
 
-                    var env = BuildEnv(server, true, "anthropic");
+                    var env = BuildEnv(server, true, "anthropic", false);
                     var result = env.Chat.SendAsync("你好", null, new AgentObserver(), CancellationToken.None).Result;
 
                     Check.Equal(AgentOutcome.Completed, result.Outcome, "应当完成");
@@ -589,6 +589,7 @@ namespace Yanshuai.Messages.Tests
             public Conversation Conversation;
             public ApiProfile Api;
             public FakeInteraction Interaction;
+            public SensitiveEchoTool SensitiveTool;
         }
 
         private static Env BuildEnv(FakeModelServer server, bool toolsEnabled)
@@ -596,7 +597,7 @@ namespace Yanshuai.Messages.Tests
             return BuildEnv(server, toolsEnabled, "openai");
         }
 
-        private static Env BuildEnv(FakeModelServer server, bool toolsEnabled, string provider)
+        private static Env BuildEnv(FakeModelServer server, bool toolsEnabled, string provider, bool streamOutput = true)
         {
             var env = new Env();
             env.Store = new InMemoryFileStore();
@@ -621,10 +622,14 @@ namespace Yanshuai.Messages.Tests
             env.Profile = env.Workspace.CreateProfileAsync("测试档案", "test").Result;
             env.Profile.Api.ProfileId = env.Api.Id;
             env.Profile.Tools.ToolsEnabled = toolsEnabled;
+            env.Profile.Generation.StreamOutput = streamOutput;
             env.Profile.Persona.SystemPrompt = "你是一个测试助手。";
             env.Workspace.SaveProfileAsync(env.Profile).Wait();
 
             env.Interaction = new FakeInteraction { ApproveResult = true };
+            env.SensitiveTool = new SensitiveEchoTool();
+            var registry = ToolRegistry.CreateDefault();
+            registry.Register(env.SensitiveTool);
 
             env.Chat = new ChatService(
                 env.Workspace,
@@ -635,7 +640,7 @@ namespace Yanshuai.Messages.Tests
                 null,                       // 设备能力：这组用例用不到
                 null,                       // 嵌入：这组用例用不到
                 env.Interaction,
-                ToolRegistry.CreateDefault());
+                registry);
 
             env.Chat.OpenProfileAsync(env.Profile).Wait();
             env.Conversation = env.Chat.StartConversationAsync("端到端").Result;

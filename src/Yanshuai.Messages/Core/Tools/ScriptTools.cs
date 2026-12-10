@@ -41,8 +41,12 @@ namespace Yanshuai.Messages.Core
         public override async Task<ToolResult> InvokeAsync(string argumentsJson, ToolContext context, CancellationToken ct)
         {
             if (context == null) return ToolResult.Failure("内部错误：缺少执行上下文。");
-
-            // 脚本开关已移除：能否执行 run_python 由对话页三档权限把关（PermissionService）。
+            if (!context.ScriptEnabled)
+            {
+                return ToolResult.Failure(
+                    "脚本执行尚未开启。请先在档案设置中启用脚本执行。",
+                    "script_disabled");
+            }
 
             if (context.ScriptRuntime == null || !context.ScriptRuntime.IsAvailable)
             {

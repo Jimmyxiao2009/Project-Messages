@@ -35,6 +35,7 @@ namespace Yanshuai.Messages.Platform
         public TtsService Tts { get; private set; }
         public PyUwpScriptRuntime ScriptRuntime { get; private set; }
         public IScriptHostBridge ScriptHost { get; private set; }
+        public MegaSystemShare MegaShare { get; private set; }
 
         public bool Initialized { get; private set; }
 
@@ -88,6 +89,7 @@ namespace Yanshuai.Messages.Platform
                 Windows.ApplicationModel.Package.Current.InstalledLocation.Path,
                 Windows.Storage.ApplicationData.Current.LocalFolder.Path);
             services.ScriptHost = new ScriptHostBridge(null, services.Clock, null);
+            services.MegaShare = new MegaSystemShare();
 
             services.Chat = new ChatService(
                 services.Workspace,
@@ -116,6 +118,16 @@ namespace Yanshuai.Messages.Platform
             services.Initialized = true;
             Current = services;
             return services;
+        }
+
+        public MegaAccountClient CreateMegaAccountClient()
+        {
+            var settings = Workspace.Settings.Mega ?? new MegaSettings();
+            return new MegaAccountClient(
+                new MegaAccountOptions { BaseUrl = settings.BaseUrl, ClientId = settings.ClientId },
+                Http,
+                Secrets,
+                new UwpMegaBrowserLauncher());
         }
 
         /// <summary>切换档案：重建记忆池并绑定到 ChatService。</summary>

@@ -145,10 +145,11 @@ namespace Yanshuai.Messages.Platform
                 if (_initFailed) return ScriptResult.Fail("init", "Python 运行时不可用：" + _initError);
                 if (!RuntimeDllPresent()) return ScriptResult.Fail("runtime_unavailable", "此安装包没有 Python 运行时。");
 
-                var workingDirectory = string.IsNullOrEmpty(request.WorkingDirectory)
+                var workingDirectory = string.IsNullOrEmpty(request.WorkingDirectory) || _pathResolver == null
                     ? "" : _pathResolver(request.WorkingDirectory);
-                var packageRoot = _pathResolver(PythonWheelStore.Root);
-                cancelPath = Path.Combine(_localSite, "python-stop-" + Guid.NewGuid().ToString("N"));
+                var packageRoot = _pathResolver == null ? "" : _pathResolver(PythonWheelStore.Root);
+                var localSite = string.IsNullOrEmpty(_localSite) ? Path.GetTempPath() : _localSite;
+                cancelPath = Path.Combine(localSite, "python-stop-" + Guid.NewGuid().ToString("N"));
                 int timeout = Math.Max(1, request.TimeoutSeconds);
                 var item = new WorkItem
                 {

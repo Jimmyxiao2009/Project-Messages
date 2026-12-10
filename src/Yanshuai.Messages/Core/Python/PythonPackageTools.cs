@@ -26,6 +26,10 @@ namespace Yanshuai.Messages.Core
 
         public override async Task<ToolResult> InvokeAsync(string argumentsJson, ToolContext context, CancellationToken ct)
         {
+            if (context == null) return ToolResult.Failure("内部错误：缺少执行上下文。");
+            if (!context.ScriptEnabled)
+                return ToolResult.Failure("脚本执行尚未开启。请先在档案设置中启用脚本执行。", "script_disabled");
+
             var name = ToolArguments.GetString(argumentsJson, "name", "").Trim();
             var version = ToolArguments.GetString(argumentsJson, "version", "").Trim();
             var path = ToolArguments.GetString(argumentsJson, "path", "").Trim();
@@ -105,6 +109,9 @@ namespace Yanshuai.Messages.Core
         public override async Task<ToolResult> InvokeAsync(string argumentsJson, ToolContext context, CancellationToken ct)
         {
             ct.ThrowIfCancellationRequested();
+            if (context == null) return ToolResult.Failure("内部错误：缺少执行上下文。");
+            if (!context.ScriptEnabled)
+                return ToolResult.Failure("脚本执行尚未开启。请先在档案设置中启用脚本执行。", "script_disabled");
             if (context.PythonPackages == null) return ToolResult.Failure("这个工作区没有可用的 Python 包管理器。");
             var packages = await context.PythonPackages.ListAsync().ConfigureAwait(false);
             return ToolResult.Success(packages.Count == 0 ? "没有安装模块。" : string.Join("\n", packages));

@@ -223,6 +223,7 @@ namespace Yanshuai.Messages.Ui
             string route = element != null ? element.Tag as string : "";
             switch (route) {
                 case "general": OpenDetails<SettingsPage>(); break;
+                case "mega": OpenDetails<MegaAccountPage>(); break;
                 case "models": OpenDetails<ModelRolesPage>(); break;
                 case "speech": OpenDetails<SettingsPage>(null, "speech"); break;
                 case "appearance": OpenDetails<AppearancePage>(null, "theme"); break;
