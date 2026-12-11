@@ -37,7 +37,7 @@ AlterGate 固定发布 https://github.com/MoonlightLabCN/Project-AlterGate/relea
    https://github.com/MoonlightLabCN/Project-AlterGate
 
 其他已确认的功能缺口
-- 2026-12-11 挂起/恢复任务生命周期（待提交）：App/MainPage 在挂起前取消当前网络轮次与副手任务，禁止挂起期间启动排队轮次，恢复时把未发送队列归还输入框；会话索引新增 Interrupted，启动时把残留 Running 修复为“已中断/需要处理”，不自动重发。Core 499/499，ARM Release/.NET Native 构建与 APPX 身份/Python 载荷校验通过。W10M 真实挂起/恢复与进程终止未验。
+- 2026-12-11 挂起/恢复任务生命周期（提交 `55a1e8f`）：App/MainPage 在挂起前取消当前网络轮次与副手任务，禁止挂起期间启动排队轮次，恢复时把未发送队列归还输入框；会话索引新增 Interrupted，启动时把残留 Running 修复为“已中断/需要处理”，不自动重发。Core 499/499，ARM Release/.NET Native 构建与 APPX 身份/Python 载荷校验通过。W10M 真实挂起/恢复与进程终止未验。
 - 2026-12-11 Python wheel 版本与依赖检查（提交 `4b97962`）：PythonWheelStore 读取 METADATA 版本与 Requires-Dist，列表展示版本/来源/依赖；缺失依赖、条件依赖与直接 URL 依赖明确警告，版本冲突阻止安装并清理半成品。PackagePages 使用详细安装结果与列表。Core 498/498，ARM Release/.NET Native 构建与 APPX 身份/Python 载荷校验通过。常驻控制台与真实 ARM 导入仍未验。
 - 2026-12-11 Gemini 原生嵌入（提交 `59658d6`）：ApiProfile 新增独立 EmbeddingModel 与 Provider 编辑入口；CloudEmbedder 为 Gemini 使用 `:embedContent`、`x-goog-api-key`、content.parts/embedding.values，未配置时默认 text-embedding-004，usageMetadata token 计入嵌入用量，嵌入身份与对话模型分离。Core 496/496，ARM Release/.NET Native 构建与 APPX 身份/Python 载荷校验通过。真实 Gemini 服务未验。
 - 2026-12-11 云 TTS 用量计量（提交 `c0770b9`）：TtsService 记录稳定 request ID、模型/Provider/Host、请求次数、字符数、音频字节、耗时与错误码；MainPage 将云 TTS 写入原会话技术日志。TokenTechLog 新增 TTS 摘要，不伪造聊天 token。Core 495/495，ARM Release/.NET Native 构建与 APPX 身份/Python 载荷校验通过。真实 TTS 服务与账单未验。
