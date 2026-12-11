@@ -141,6 +141,34 @@ namespace Yanshuai.Messages.Tests
                 Check.Equal(before, env.Store.Peek("test/profile.json"), "现有数据未被改动");
             });
 
+            Runner.Add("恢复", "清单遗漏的合法附件也会恢复并保留安全校验", delegate
+            {
+                var env = BuildEnv();
+                var buffer = new MemoryStream();
+                using (var zip = new ZipArchive(buffer, ZipArchiveMode.Create, true))
+                {
+                    using (var writer = new StreamWriter(zip.CreateEntry(BackupNaming.ManifestEntryName).Open()))
+                        writer.Write("{\"Version\":1,\"Entries\":[]}");
+                    zip.CreateEntry("test/files/attachments/extra.bin");
+                }
+                buffer.Position = 0;
+                var result = env.Backup.RestoreAsync(buffer, "_restore", null, CancellationToken.None).GetAwaiter().GetResult();
+                Check.True(result.Ok, "合法附件可恢复");
+                Check.True(env.Store.ExistsAsync("test/files/attachments/extra.bin").GetAwaiter().GetResult(), "附件恢复落盘");
+
+                buffer = new MemoryStream();
+                using (var zip = new ZipArchive(buffer, ZipArchiveMode.Create, true))
+                {
+                    zip.CreateEntry(BackupNaming.ManifestEntryName);
+                    zip.CreateEntry("test/files/attachments/extra.bin");
+                    zip.CreateEntry("../evil");
+                }
+                buffer.Position = 0;
+                result = env.Backup.RestoreAsync(buffer, "_restore", null, CancellationToken.None).GetAwaiter().GetResult();
+                Check.False(result.Ok, "未声明的非法路径仍拒绝");
+                Check.Contains(result.Error, "失败", "给出错误");
+            });
+
             Runner.Add("恢复", "缺清单的 zip 被拒绝", delegate
             {
                 var buffer = new MemoryStream();

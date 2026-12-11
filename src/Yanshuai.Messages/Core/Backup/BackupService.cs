@@ -397,13 +397,20 @@ namespace Yanshuai.Messages.Core
             {
                 source.Position = 0;
                 var manifest = ReadManifest(source);
-                if (manifest == null || manifest.Entries == null || manifest.Entries.Count == 0)
+                if (manifest == null || manifest.Entries == null)
                     throw new InvalidDataException("备份清单无效或没有可恢复的数据。");
 
                 source.Position = 0;
                 using (var zip = new ZipArchive(source, ZipArchiveMode.Read, true))
                 {
                     var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    var listed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    foreach (var entry in zip.Entries)
+                    {
+                        string normalized = NormalizeEntryName(entry.FullName);
+                        if (normalized != null && !normalized.Equals(BackupNaming.ManifestEntryName, StringComparison.OrdinalIgnoreCase))
+                            listed.Add(normalized);
+                    }
                     foreach (var declared in manifest.Entries)
                     {
                         ct.ThrowIfCancellationRequested();
@@ -425,6 +432,25 @@ namespace Yanshuai.Messages.Core
                             await AtomicFile.WriteBytesAsync(_store, stagingDir + "/" + name, bytes).ConfigureAwait(false);
                         }
                         staged.Add(name);
+                        listed.Remove(name);
+                    }
+                    foreach (var undeclared in listed)
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        string entryName = NormalizeEntryName(undeclared);
+                        if (entryName == null || entryName.StartsWith("_backups/", StringComparison.OrdinalIgnoreCase)
+                            || entryName.StartsWith("_restore/", StringComparison.OrdinalIgnoreCase)
+                            || entryName.Equals(BackupNaming.ManifestEntryName, StringComparison.OrdinalIgnoreCase))
+                            throw new InvalidDataException("备份包含不允许恢复的文件。");
+                        WorkspaceOperations.ValidatePath(entryName);
+                        var entry = FindEntry(zip, entryName);
+                        if (entry == null) throw new InvalidDataException("备份缺少文件：" + entryName);
+                        using (var input = entry.Open())
+                        {
+                            var bytes = await ReadAllAsync(input, MaxEntryBytes).ConfigureAwait(false);
+                            await AtomicFile.WriteBytesAsync(_store, stagingDir + "/" + entryName, bytes).ConfigureAwait(false);
+                        }
+                        staged.Add(entryName);
                     }
                 }
 
