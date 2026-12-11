@@ -27,8 +27,50 @@ namespace Yanshuai.Messages.Core
             bool running,
             IReadOnlyList<StepRecord> liveSteps)
         {
+            return ProjectRange(conversation, running, liveSteps, 0);
+        }
+
+        public static int CountRows(Conversation conversation, bool running, IReadOnlyList<StepRecord> liveSteps)
+        {
+            return Project(conversation, running, liveSteps).Count;
+        }
+
+        public static int FindStartIndex(Conversation conversation, int hiddenRows)
+        {
+            if (conversation == null || conversation.Messages == null || hiddenRows <= 0) return 0;
+            int userIndex = 0;
+            int rowCount = 0;
+            for (int i = 0; i < conversation.Messages.Count; i++)
+            {
+                var message = conversation.Messages[i];
+                if (message.Role == MessageRole.User || message.Role == MessageRole.System)
+                {
+                    if (rowCount >= hiddenRows) return i;
+                    userIndex = i;
+                    rowCount++;
+                }
+                else if (message.Role == MessageRole.Assistant && message.IsFinal)
+                {
+                    if (rowCount >= hiddenRows) return userIndex;
+                    rowCount++;
+                }
+            }
+            return userIndex;
+        }
+
+        /// <summary>
+        /// 只投影指定消息区间；startIndex 会向上对齐到完整轮次，避免首屏截断过程轨。
+        /// </summary>
+        public static List<TimelineRow> ProjectRange(
+            Conversation conversation,
+            bool running,
+            IReadOnlyList<StepRecord> liveSteps,
+            int startIndex)
+        {
             var rows = new List<TimelineRow>();
             if (conversation == null || conversation.Messages == null) return rows;
+            if (startIndex < 0) startIndex = 0;
+            startIndex = FindStartIndex(conversation, startIndex);
 
             var turnSteps = new List<StepRecord>();
             var turnToolIndex = new Dictionary<string, StepRecord>(StringComparer.Ordinal);
@@ -68,7 +110,7 @@ namespace Yanshuai.Messages.Core
                 turnTokensOut = 0;
             };
 
-            for (int i = 0; i < conversation.Messages.Count; i++)
+            for (int i = startIndex; i < conversation.Messages.Count; i++)
             {
                 var msg = conversation.Messages[i];
 

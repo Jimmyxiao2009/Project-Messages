@@ -48,6 +48,30 @@ namespace Yanshuai.Messages.Tests
 
         public static void Register()
         {
+            Runner.Add("用量计量", "时间线区间投影保留完整轮次且过程轨索引正确", delegate
+            {
+                var conversation = new Conversation();
+                conversation.Messages.Add(new Message { Id = "u0", Role = MessageRole.User });
+                conversation.Messages.Add(new Message { Id = "a0", Role = MessageRole.Assistant, IsFinal = true });
+                conversation.Messages.Add(new Message { Id = "u1", Role = MessageRole.User });
+                conversation.Messages.Add(new Message { Id = "a1", Role = MessageRole.Assistant, Reasoning = "think", ToolCalls = new List<ToolCallRecord> { new ToolCallRecord { Id = "call1", Name = "mcp_test_tool", ArgumentsJson = "{}" } } });
+                conversation.Messages.Add(new Message { Id = "t1", Role = MessageRole.Tool, ToolCallId = "call1", Content = "result" });
+                conversation.Messages.Add(new Message { Id = "a1f", Role = MessageRole.Assistant, IsFinal = true });
+                var all = TimelineProjector.Project(conversation, false, null);
+                Check.EqualInt(5, all.Count, "用户/输出/用户/过程/输出");
+                int start = TimelineProjector.FindStartIndex(conversation, 2);
+                Check.EqualInt(2, start, "从第二轮用户消息开始");
+                var page = TimelineProjector.ProjectRange(conversation, false, null, start);
+                Check.EqualInt(3, page.Count, "第二轮保持完整");
+                Check.Equal("u1", page[0].Source.MessageId, "首行不截断");
+                bool hasProcess = false;
+                foreach (var row in page)
+                    if (row.Kind == RowKind.Process)
+                        foreach (var step in row.Steps)
+                            if (step.CallId == "call1") hasProcess = true;
+                Check.True(hasProcess, "过程轨保留");
+            });
+
             Runner.Add("用量计量", "流式最终 usage 帧进入请求级记录且不重复累计", delegate
             {
                 var http = new UsageTransport();

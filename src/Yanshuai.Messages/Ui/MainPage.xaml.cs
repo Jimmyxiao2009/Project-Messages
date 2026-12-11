@@ -992,13 +992,15 @@ namespace Yanshuai.Messages.Ui
             _rows.Clear(); _streamingRow = null; _streamingText.Clear(); _shownLength = 0;
             var conversation = _services.Chat.Conversation;
             if (conversation == null) { _suppressScrollObservation = false; return; }
-            var projected = TimelineProjector.Project(conversation, running, _liveSteps);
             if (_historyConversationId != conversation.Id) { _historyConversationId = conversation.Id; _historyLimit = _services.Workspace.Settings.HistoryPageSize; }
-            int hidden = Math.Max(0, projected.Count - _historyLimit);
+            int totalRows = TimelineProjector.CountRows(conversation, running, _liveSteps);
+            int hidden = Math.Max(0, totalRows - _historyLimit);
             LoadHistoryButton.Visibility = hidden > 0 ? Visibility.Visible : Visibility.Collapsed;
             LoadHistoryButton.Content = "加载更早的消息 · " + hidden + " 条";
             TimelineList.Padding = new Thickness(12, hidden > 0 ? 44 : 10, 12, 4);
-            foreach (var row in projected.Skip(hidden))
+            int startIndex = TimelineProjector.FindStartIndex(conversation, hidden);
+            var projected = TimelineProjector.ProjectRange(conversation, running, _liveSteps, startIndex);
+            foreach (var row in projected)
             {
                 if (row.Source != null && row.Source.MessageId == _translationOverlay) {
                     var message = conversation.Messages.FirstOrDefault(x => x.Id == _translationOverlay);
