@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using Yanshuai.Messages.Core;
@@ -73,6 +74,59 @@ namespace Yanshuai.Messages.Tests
                     Check.Equal(conversation.Messages[0].Id, task.Result[0].MessageId, "定位同一消息");
                 }
                 Check.False(conversation.Messages[0].Reasoning.Contains("唯一过程词"), "私有推理未写入搜索文本");
+            });
+
+            Runner.Add("全局搜索", "分页返回连续结果且索引不缓存消息正文", delegate
+            {
+                var store = new InMemoryFileStore();
+                var workspace = new Workspace(store, new InMemorySecretStore(), NullLogger.Instance, SystemClock.Instance);
+                workspace.InitializeAsync().GetAwaiter().GetResult();
+                var profile = workspace.CreateProfileAsync("分页", "paging").GetAwaiter().GetResult();
+                for (int i = 0; i < 6; i++)
+                {
+                    var conversation = workspace.CreateConversation(profile, "会话 " + i);
+                    conversation.Messages.Add(new Message { Role = MessageRole.User, Content = "分页唯一词 " + i });
+                    workspace.SaveConversationAsync(profile.Slug, conversation).GetAwaiter().GetResult();
+                }
+                var first = workspace.Search.SearchAsync("分页唯一词", CancellationToken.None, 0, 2).GetAwaiter().GetResult();
+                var second = workspace.Search.SearchAsync("分页唯一词", CancellationToken.None, 2, 2).GetAwaiter().GetResult();
+                var third = workspace.Search.SearchAsync("分页唯一词", CancellationToken.None, 4, 2).GetAwaiter().GetResult();
+                Check.EqualInt(2, first.Count, "第一页两条");
+                Check.EqualInt(2, second.Count, "第二页两条");
+                Check.EqualInt(2, third.Count, "第三页两条");
+                var ids = new HashSet<string>();
+                foreach (var hit in first) ids.Add(hit.Id + ":" + hit.MessageId);
+                foreach (var hit in second) ids.Add(hit.Id + ":" + hit.MessageId);
+                foreach (var hit in third) ids.Add(hit.Id + ":" + hit.MessageId);
+                Check.EqualInt(6, ids.Count, "分页无重复无遗漏");
+
+                var field = typeof(WorkspaceSearch).GetField("_conversations", BindingFlags.NonPublic | BindingFlags.Instance);
+                var indexed = (System.Collections.IEnumerable)field.GetValue(workspace.Search);
+                foreach (var item in indexed)
+                    Check.True(item.GetType().GetField("Messages") == null, "索引只保留元数据，不缓存消息正文");
+            });
+
+            Runner.Add("全局搜索", "查询与失效并发时使用稳定索引快照", delegate
+            {
+                var store = new InMemoryFileStore();
+                var workspace = new Workspace(store, new InMemorySecretStore(), NullLogger.Instance, SystemClock.Instance);
+                workspace.InitializeAsync().GetAwaiter().GetResult();
+                var profile = workspace.CreateProfileAsync("并发失效", "invalidate").GetAwaiter().GetResult();
+                var conversation = workspace.CreateConversation(profile, "会话");
+                conversation.Messages.Add(new Message { Role = MessageRole.User, Content = "稳定快照词" });
+                workspace.SaveConversationAsync(profile.Slug, conversation).GetAwaiter().GetResult();
+                var tasks = new Task[40];
+                for (int i = 0; i < tasks.Length; i++)
+                {
+                    int index = i;
+                    tasks[i] = Task.Run(delegate
+                    {
+                        if (index % 3 == 0) workspace.Search.InvalidateIndex();
+                        else workspace.Search.SearchAsync("稳定快照词", CancellationToken.None).GetAwaiter().GetResult();
+                    });
+                }
+                Task.WaitAll(tasks);
+                Check.EqualInt(1, workspace.Search.SearchAsync("稳定快照词", CancellationToken.None).GetAwaiter().GetResult().Count, "最终查询仍正确");
             });
         }
     }

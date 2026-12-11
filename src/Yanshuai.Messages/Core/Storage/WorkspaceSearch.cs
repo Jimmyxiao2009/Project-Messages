@@ -20,13 +20,6 @@ namespace Yanshuai.Messages.Core
     /// <summary>工作区搜索。会话正文按工作区版本缓存，命中定位到具体消息而不是整份会话。</summary>
     public sealed class WorkspaceSearch
     {
-        private sealed class IndexedMessage
-        {
-            public string Id;
-            public int Index;
-            public string Content;
-        }
-
         private sealed class IndexedConversation
         {
             public string ProfileId;
@@ -34,7 +27,6 @@ namespace Yanshuai.Messages.Core
             public string Id;
             public string Title;
             public string Preview;
-            public List<IndexedMessage> Messages = new List<IndexedMessage>();
         }
 
         private readonly Workspace _workspace;
@@ -55,11 +47,21 @@ namespace Yanshuai.Messages.Core
             return (text ?? "").IndexOf(query, StringComparison.CurrentCultureIgnoreCase) >= 0;
         }
 
-        public async Task<List<WorkspaceSearchHit>> SearchAsync(string query, CancellationToken ct)
+        public Task<List<WorkspaceSearchHit>> SearchAsync(string query, CancellationToken ct)
+        {
+            return SearchAsync(query, ct, 0, 100);
+        }
+
+        public async Task<List<WorkspaceSearchHit>> SearchAsync(
+            string query, CancellationToken ct, int offset, int limit)
         {
             var result = new List<WorkspaceSearchHit>();
             if (string.IsNullOrWhiteSpace(query)) return result;
             query = query.Trim();
+            if (offset < 0) offset = 0;
+            if (limit <= 0) limit = 100;
+
+            List<IndexedConversation> conversations;
             await _indexGate.WaitAsync(ct).ConfigureAwait(false);
             try
             {
@@ -80,46 +82,65 @@ namespace Yanshuai.Messages.Core
                     }
                     if (changed) await RebuildConversationIndexAsync(ct).ConfigureAwait(false);
                 }
+                conversations = _conversations;
             }
             finally { _indexGate.Release(); }
+
+            int matched = 0;
+            Func<WorkspaceSearchHit, bool> add = delegate (WorkspaceSearchHit hit)
+            {
+                matched++;
+                if (matched <= offset) return true;
+                if (result.Count < limit) result.Add(hit);
+                return result.Count < limit;
+            };
 
             foreach (var profile in _workspace.Profiles)
             {
                 ct.ThrowIfCancellationRequested();
                 if (Contains(profile.Name + " " + profile.Persona.Description, query))
-                    result.Add(new WorkspaceSearchHit
+                {
+                    if (!add(new WorkspaceSearchHit
                     {
                         Kind = "profile", ProfileId = profile.Id, Title = profile.Name,
                         Preview = TextUtil.Truncate(profile.Persona.Description, 120)
-                    });
+                    })) return result;
+                }
             }
 
-            foreach (var conversation in _conversations)
+            foreach (var conversation in conversations)
             {
                 ct.ThrowIfCancellationRequested();
                 if (Contains(conversation.Title, query))
-                    result.Add(new WorkspaceSearchHit
+                {
+                    if (!add(new WorkspaceSearchHit
                     {
                         Kind = "conversation", ProfileId = conversation.ProfileId, Id = conversation.Id,
                         Title = conversation.Title, Preview = conversation.Preview
-                    });
+                    })) return result;
+                }
+
+                // 一次只在内存里保留一份会话正文，避免把整个工作区的消息缓存进 ARM 堆。
+                var full = await _workspace.LoadConversationAsync(conversation.ProfileSlug, conversation.Id).ConfigureAwait(false);
+                if (full == null || full.Messages == null) continue;
                 int perConversation = 0;
-                foreach (var message in conversation.Messages)
+                for (int i = 0; i < full.Messages.Count; i++)
                 {
                     ct.ThrowIfCancellationRequested();
-                    int at = (message.Content ?? "").IndexOf(query, StringComparison.CurrentCultureIgnoreCase);
+                    var message = full.Messages[i];
+                    string content = message.SearchText;
+                    if (string.IsNullOrEmpty(content)) content = message.Content ?? "";
+                    int at = content.IndexOf(query, StringComparison.CurrentCultureIgnoreCase);
                     if (at < 0) continue;
-                    result.Add(new WorkspaceSearchHit
+                    if (!add(new WorkspaceSearchHit
                     {
                         Kind = "conversation", ProfileId = conversation.ProfileId, Id = conversation.Id,
-                        Title = conversation.Title + " · 第 " + (message.Index + 1) + " 条消息",
-                        Preview = Snippet(message.Content, at, query.Length),
-                        MessageId = message.Id, MessageIndex = message.Index
-                    });
+                        Title = conversation.Title + " · 第 " + (i + 1) + " 条消息",
+                        Preview = Snippet(content, at, query.Length),
+                        MessageId = message.Id, MessageIndex = i
+                    })) return result;
                     if (++perConversation >= 5) break;
-                    if (result.Count >= 100) return result;
                 }
-                if (result.Count >= 100) return result;
             }
 
             foreach (var profile in _workspace.Profiles)
@@ -133,12 +154,11 @@ namespace Yanshuai.Messages.Core
                         ct.ThrowIfCancellationRequested();
                         if (Contains(item.Text, query))
                         {
-                            result.Add(new WorkspaceSearchHit
+                            if (!add(new WorkspaceSearchHit
                             {
                                 Kind = "memory", ProfileId = profile.Id, Id = item.Id,
                                 Title = item.Text, Preview = MemoryCategories.Label(item.Category)
-                            });
-                            if (result.Count >= 100) return result;
+                            })) return result;
                         }
                     }
             }
@@ -146,14 +166,16 @@ namespace Yanshuai.Messages.Core
                 WorkspaceLayout.SharedGlobalMemory, _log).ConfigureAwait(false);
             if (global != null)
                 foreach (var item in global.Items)
+                {
+                    ct.ThrowIfCancellationRequested();
                     if (Contains(item.Text, query))
                     {
-                        result.Add(new WorkspaceSearchHit
+                        if (!add(new WorkspaceSearchHit
                         {
                             Kind = "global-memory", Id = item.Id, Title = item.Text, Preview = "全局记忆"
-                        });
-                        if (result.Count >= 100) break;
+                        })) return result;
                     }
+                }
             return result;
         }
 
@@ -176,23 +198,11 @@ namespace Yanshuai.Messages.Core
                         if (cached != null) rebuilt.Add(cached);
                         continue;
                     }
-                    var conversation = await _workspace.LoadConversationAsync(profile.Slug, entry.Id).ConfigureAwait(false);
-                    if (conversation == null) continue;
-                    var indexed = new IndexedConversation
+                    rebuilt.Add(new IndexedConversation
                     {
                         ProfileId = profile.Id, ProfileSlug = profile.Slug, Id = entry.Id,
                         Title = entry.Title, Preview = entry.Preview
-                    };
-                    for (int i = 0; i < conversation.Messages.Count; i++)
-                    {
-                        ct.ThrowIfCancellationRequested();
-                        var message = conversation.Messages[i];
-                        string content = message.SearchText;
-                        if (string.IsNullOrEmpty(content)) content = message.Content ?? "";
-                        if (string.IsNullOrEmpty(content)) continue;
-                        indexed.Messages.Add(new IndexedMessage { Id = message.Id, Index = i, Content = content });
-                    }
-                    rebuilt.Add(indexed);
+                    });
                 }
             }
             _conversations = rebuilt;
