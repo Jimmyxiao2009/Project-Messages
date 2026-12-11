@@ -313,13 +313,11 @@ namespace Yanshuai.Messages.Core
             var pricing = item["pricing"];
             if (pricing is JObject)
             {
-                double prompt;
-                double completion;
-                bool hasPrompt = TryDouble(pricing["prompt"], out prompt);
-                bool hasCompletion = TryDouble(pricing["completion"], out completion);
-                if (hasPrompt || hasCompletion)
+                var price = ParsePrice(pricing);
+                if (price != null)
                 {
-                    metadata.PriceTier = PriceTierOf(prompt, completion);
+                    metadata.Price = price;
+                    metadata.PriceTier = PriceTierOf(price.Input ?? 0, price.Output ?? 0);
                     metadata.PriceTierSource = "服务端";
                     fromServer = true;
                     origin.Add("价格");
@@ -424,6 +422,36 @@ namespace Yanshuai.Messages.Core
                 }
             }
             return 0;
+        }
+
+        private static ModelPrice ParsePrice(JToken pricing)
+        {
+            var price = new ModelPrice
+            {
+                Currency = (string)pricing["currency"] ?? "",
+                Unit = (string)pricing["unit"] ?? "",
+                Input = ReadPrice(pricing, "prompt", "input", "input_price", "inputCost", "input_cost"),
+                Output = ReadPrice(pricing, "completion", "output", "output_price", "outputCost", "output_cost"),
+                CachedInput = ReadPrice(pricing, "input_cache_read", "cache_read", "cachedInput", "cached_input"),
+                CacheWrite = ReadPrice(pricing, "input_cache_write", "cache_write"),
+                Reasoning = ReadPrice(pricing, "internal_reasoning", "reasoning"),
+                Request = ReadPrice(pricing, "request"),
+                ObservedAtUtc = DateTimeOffset.UtcNow,
+                Source = "服务端 pricing",
+                RawJson = pricing.ToString(Newtonsoft.Json.Formatting.None)
+            };
+            if (string.IsNullOrEmpty(price.Unit) && (price.Input.HasValue || price.Output.HasValue)) price.Unit = "token";
+            return price.HasAnyValue ? price : null;
+        }
+
+        private static double? ReadPrice(JToken pricing, params string[] names)
+        {
+            foreach (var name in names)
+            {
+                double value;
+                if (TryDouble(pricing[name], out value)) return value;
+            }
+            return null;
         }
 
         private static bool TryDouble(JToken token, out double value)

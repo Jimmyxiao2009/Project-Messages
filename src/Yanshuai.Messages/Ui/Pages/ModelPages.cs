@@ -443,6 +443,8 @@ namespace Yanshuai.Messages.Ui.Pages
                 Text("输入：" + (effective.InputModalities.Count > 0 ? string.Join(" / ", effective.InputModalities) : "未知") +
                     " · 输出：" + (effective.OutputModalities.Count > 0 ? string.Join(" / ", effective.OutputModalities) : "未知"), true);
                 if (effective.SupportedParameters.Count > 0) Text("支持参数：" + string.Join("、", effective.SupportedParameters), true);
+                if (effective.Price != null && effective.Price.HasAnyValue)
+                    Text("价格：" + effective.Price.DetailLabel + (string.IsNullOrEmpty(effective.Price.Currency) ? " · 币种未知" : ""), true);
             }
             var window = Field("上下文窗口（0 自动）", m.ContextWindow.ToString());
             var output = Field("最大输出 tokens（0 自动）", m.MaxOutputTokens.ToString());

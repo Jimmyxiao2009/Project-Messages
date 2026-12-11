@@ -150,6 +150,27 @@ namespace Yanshuai.Messages.Tests
                 Check.Contains(merged.SourceSummary,"窗口=服务端","来源摘要可解释");
                 Check.Contains(merged.SourceSummary,"图片=内置表","内置回退也可解释");
             });
+            Runner.Add("Provider 模型", "原始价格字段与计价单位保留且未知不当免费", delegate
+            {
+                var m = ModelCatalog.ParseServerEntry(JObject.Parse("{\"id\":\"priced-model\",\"pricing\":{\"prompt\":\"0.000001\",\"completion\":\"0.000002\",\"input_cache_read\":\"0.0000001\",\"input_cache_write\":\"0.0000005\",\"internal_reasoning\":\"0.000003\",\"request\":\"0.01\",\"currency\":\"USD\",\"unit\":\"token\"}}"));
+                Check.True(m.Price != null && m.Price.HasAnyValue, "保留原始价格");
+                Check.Equal("USD", m.Price.Currency, "币种");
+                Check.Equal("token", m.Price.Unit, "计价单位");
+                Check.True(Math.Abs(m.Price.Input.Value - 0.000001) < 0.000000001, "输入价");
+                Check.True(Math.Abs(m.Price.Output.Value - 0.000002) < 0.000000001, "输出价");
+                Check.True(Math.Abs(m.Price.CachedInput.Value - 0.0000001) < 0.000000001, "缓存读价");
+                Check.True(Math.Abs(m.Price.CacheWrite.Value - 0.0000005) < 0.000000001, "缓存写价");
+                Check.True(Math.Abs(m.Price.Reasoning.Value - 0.000003) < 0.000000001, "推理价");
+                Check.True(Math.Abs(m.Price.Request.Value - 0.01) < 0.000000001, "请求价");
+                Check.Contains(m.Price.RawJson, "input_cache_read", "原始字段可追溯");
+                Check.Contains(m.SourceSummary, "输入 USD 0.000001", "来源摘要展示原始价格");
+                Check.EqualInt(2, m.PriceTier, "价格档仍可用于排序");
+                var clone = m.Clone();
+                Check.True(clone.Price != null && clone.Price.Input == m.Price.Input, "克隆保留价格");
+                var unknown = ModelCatalog.ParseServerEntry(JObject.Parse("{\"id\":\"unknown-price\"}"));
+                Check.True(unknown.Price == null, "未知价格不伪造免费");
+            });
+
             Runner.Add("Provider 模型", "刷新模型保留旧版手动覆盖与手动模型", delegate {
                 var api=new ApiProfile { Model="manual" };
                 api.CachedModels.Add("manual");

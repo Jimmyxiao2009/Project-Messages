@@ -27,6 +27,44 @@ namespace Yanshuai.Messages.Core
         Manual = 3
     }
 
+    public sealed class ModelPrice
+    {
+        public string Currency { get; set; } = "";
+        public string Unit { get; set; } = "";
+        public double? Input { get; set; }
+        public double? Output { get; set; }
+        public double? CachedInput { get; set; }
+        public double? CacheWrite { get; set; }
+        public double? Reasoning { get; set; }
+        public double? Request { get; set; }
+        public DateTimeOffset? ObservedAtUtc { get; set; }
+        public string Source { get; set; } = "";
+        public string RawJson { get; set; } = "";
+
+        public bool HasAnyValue
+        {
+            get { return Input.HasValue || Output.HasValue || CachedInput.HasValue || CacheWrite.HasValue || Reasoning.HasValue || Request.HasValue; }
+        }
+
+        public string DetailLabel
+        {
+            get
+            {
+                if (!HasAnyValue) return "价格未知";
+                var parts = new List<string>();
+                string prefix = string.IsNullOrEmpty(Currency) ? "" : Currency + " ";
+                if (Input.HasValue) parts.Add("输入 " + prefix + Input.Value.ToString("0.########", CultureInfo.InvariantCulture));
+                if (Output.HasValue) parts.Add("输出 " + prefix + Output.Value.ToString("0.########", CultureInfo.InvariantCulture));
+                if (CachedInput.HasValue) parts.Add("缓存读 " + prefix + CachedInput.Value.ToString("0.########", CultureInfo.InvariantCulture));
+                if (CacheWrite.HasValue) parts.Add("缓存写 " + prefix + CacheWrite.Value.ToString("0.########", CultureInfo.InvariantCulture));
+                if (Reasoning.HasValue) parts.Add("推理 " + prefix + Reasoning.Value.ToString("0.########", CultureInfo.InvariantCulture));
+                if (Request.HasValue) parts.Add("请求 " + prefix + Request.Value.ToString("0.########", CultureInfo.InvariantCulture));
+                if (!string.IsNullOrEmpty(Unit)) parts.Add("/ " + Unit);
+                return string.Join(" · ", parts.ToArray());
+            }
+        }
+    }
+
     public sealed class ModelMetadata
     {
         public string ModelId { get; set; } = "";
@@ -46,6 +84,7 @@ namespace Yanshuai.Messages.Core
 
         /// <summary>0 未知 1 便宜 2 中等 3 贵。只用于界面排序与提示，不做计算。</summary>
         public int PriceTier { get; set; }
+        public ModelPrice Price { get; set; }
 
         public MetadataSource Source { get; set; } = MetadataSource.Unknown;
 
@@ -81,6 +120,7 @@ namespace Yanshuai.Messages.Core
                 if (Reasoning.HasValue) parts.Add("推理=" + (string.IsNullOrEmpty(ReasoningSource) ? SourceLabel(Source) : ReasoningSource));
                 if (Tools.HasValue) parts.Add("工具=" + (string.IsNullOrEmpty(ToolsSource) ? SourceLabel(Source) : ToolsSource));
                 if (PriceTier > 0) parts.Add("价格=" + (string.IsNullOrEmpty(PriceTierSource) ? SourceLabel(Source) : PriceTierSource));
+                if (Price != null && Price.HasAnyValue) parts.Add(Price.DetailLabel);
                 return string.Join(" · ", parts.ToArray());
             }
         }
@@ -130,6 +170,7 @@ namespace Yanshuai.Messages.Core
                 Reasoning = Reasoning,
                 Tools = Tools,
                 PriceTier = PriceTier,
+                Price = Price == null ? null : JsonBridge.Clone(Price),
                 Source = Source,
                 Origin = Origin,
                 ContextWindowSource = ContextWindowSource,
@@ -182,6 +223,8 @@ namespace Yanshuai.Messages.Core
                 PriceTier = other.PriceTier;
                 PriceTierSource = other.PriceTierSource;
             }
+            if (other.Price != null && other.Price.HasAnyValue)
+                Price = JsonBridge.Clone(other.Price);
 
             if (!string.IsNullOrEmpty(other.DisplayName)) DisplayName = other.DisplayName;
             if (!string.IsNullOrEmpty(other.Origin)) Origin = other.Origin;
