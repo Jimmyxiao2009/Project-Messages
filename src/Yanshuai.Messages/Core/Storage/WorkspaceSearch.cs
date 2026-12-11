@@ -73,6 +73,9 @@ namespace Yanshuai.Messages.Core
             var result = new List<WorkspaceSearchHit>();
             if (string.IsNullOrWhiteSpace(query)) return result;
             query = query.Trim();
+            var terms = query.Split(new[] { ' ', '\t', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
+                .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            if (terms.Length == 0) return result;
             if (offset < 0) offset = 0;
             if (limit <= 0) limit = 100;
 
@@ -110,7 +113,7 @@ namespace Yanshuai.Messages.Core
                 ct.ThrowIfCancellationRequested();
                 if (!filter.Includes("profile")) continue;
                 if (!string.IsNullOrEmpty(filter.ProfileId) && profile.Id != filter.ProfileId) continue;
-                int score = MatchScore(profile.Name, query, 100) + MatchScore(profile.Persona.Description, query, 20);
+                int score = MatchScore(profile.Name, query, 100, terms) + MatchScore(profile.Persona.Description, query, 20, terms);
                 if (score > 0)
                 {
                     top.Add(new WorkspaceSearchHit
@@ -126,7 +129,7 @@ namespace Yanshuai.Messages.Core
                 ct.ThrowIfCancellationRequested();
                 if (!filter.Includes("conversation")) continue;
                 if (!string.IsNullOrEmpty(filter.ProfileId) && conversation.ProfileId != filter.ProfileId) continue;
-                int titleScore = MatchScore(conversation.Title, query, 80);
+                int titleScore = MatchScore(conversation.Title, query, 80, terms);
                 if (titleScore > 0)
                 {
                     top.Add(new WorkspaceSearchHit
@@ -145,9 +148,11 @@ namespace Yanshuai.Messages.Core
                     var message = full.Messages[i];
                     string content = message.SearchText;
                     if (string.IsNullOrEmpty(content)) content = message.Content ?? "";
-                    int at = content.IndexOf(query, StringComparison.CurrentCultureIgnoreCase);
+                    int at = FindFirstMatch(content, query, terms);
                     if (at < 0) continue;
-                    int score = 10 + MatchScore(content, query, 0) + (titleScore > 0 ? 15 : 0);
+                    int matchScore = MatchScore(content, query, 10, terms);
+                    if (matchScore <= 0) continue;
+                    int score = matchScore + (titleScore > 0 ? 15 : 0);
                     top.Add(new WorkspaceSearchHit
                     {
                         Kind = "conversation", ProfileId = conversation.ProfileId, Id = conversation.Id,
@@ -169,7 +174,7 @@ namespace Yanshuai.Messages.Core
                     foreach (var item in memory.Items)
                     {
                         ct.ThrowIfCancellationRequested();
-                        int score = MatchScore(item.Text, query, 30);
+                        int score = MatchScore(item.Text, query, 30, terms);
                         if (score > 0)
                         {
                             top.Add(new WorkspaceSearchHit
@@ -186,7 +191,7 @@ namespace Yanshuai.Messages.Core
                 foreach (var item in global.Items)
                 {
                     ct.ThrowIfCancellationRequested();
-                    int score = MatchScore(item.Text, query, 30);
+                    int score = MatchScore(item.Text, query, 30, terms);
                     if (score > 0)
                     {
                         top.Add(new WorkspaceSearchHit
@@ -198,16 +203,62 @@ namespace Yanshuai.Messages.Core
             return top.GetRange(offset, limit);
         }
 
-        private static int MatchScore(string text, string query, int baseScore)
+        private static int MatchScore(string text, string query, int baseScore, string[] terms)
         {
             if (string.IsNullOrEmpty(text)) return 0;
-            int first = text.IndexOf(query, StringComparison.CurrentCultureIgnoreCase);
+            bool single = terms == null || terms.Length <= 1;
+            int phraseAt = text.IndexOf(query, StringComparison.CurrentCultureIgnoreCase);
+            if (single) return MatchScoreSingle(text, query, baseScore, phraseAt);
+            if (phraseAt < 0)
+            {
+                foreach (var term in terms)
+                    if (text.IndexOf(term, StringComparison.CurrentCultureIgnoreCase) < 0) return 0;
+            }
+            int score = baseScore;
+            if (string.Equals(text.Trim(), query, StringComparison.CurrentCultureIgnoreCase)) score += 100;
+            if (phraseAt >= 0)
+            {
+                score += 60;
+                if (phraseAt == 0) score += 20;
+            }
+            else
+            {
+                foreach (var term in terms)
+                    if (text.IndexOf(term, StringComparison.CurrentCultureIgnoreCase) == 0) score += 5;
+            }
+            int occurrences = phraseAt >= 0 ? CountOccurrences(text, query) : 1;
+            if (phraseAt < 0)
+                foreach (var term in terms) occurrences += Math.Max(0, CountOccurrences(text, term) - 1);
+            return score + Math.Min(20, Math.Max(0, occurrences - 1) * 2);
+        }
+
+        private static int MatchScoreSingle(string text, string query, int baseScore, int first)
+        {
             if (first < 0) return 0;
             int score = baseScore;
             if (string.Equals(text.Trim(), query, StringComparison.CurrentCultureIgnoreCase)) score += 100;
             else if (first == 0) score += 40;
-            int count = 1;
-            int from = first + query.Length;
+            return score + Math.Min(20, (CountOccurrences(text, query) - 1) * 2);
+        }
+
+        private static int FindFirstMatch(string text, string query, string[] terms)
+        {
+            if (string.IsNullOrEmpty(text)) return -1;
+            int first = text.IndexOf(query, StringComparison.CurrentCultureIgnoreCase);
+            if (first >= 0 || terms == null) return first;
+            foreach (var term in terms)
+            {
+                int at = text.IndexOf(term, StringComparison.CurrentCultureIgnoreCase);
+                if (at >= 0 && (first < 0 || at < first)) first = at;
+            }
+            return first;
+        }
+
+        private static int CountOccurrences(string text, string query)
+        {
+            if (string.IsNullOrEmpty(text) || string.IsNullOrEmpty(query)) return 0;
+            int count = 0;
+            int from = 0;
             while (from < text.Length)
             {
                 int next = text.IndexOf(query, from, StringComparison.CurrentCultureIgnoreCase);
@@ -215,7 +266,7 @@ namespace Yanshuai.Messages.Core
                 count++;
                 from = next + query.Length;
             }
-            return score + Math.Min(20, (count - 1) * 2);
+            return count;
         }
 
         private sealed class BoundedHits

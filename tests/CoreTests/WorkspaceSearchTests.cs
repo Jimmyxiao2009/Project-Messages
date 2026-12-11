@@ -158,6 +158,24 @@ namespace Yanshuai.Messages.Tests
                 Check.EqualInt(0, hits.Count, "记忆范围不混入会话");
             });
 
+            Runner.Add("全局搜索", "多词查询要求同时命中且完整短语优先", delegate
+            {
+                var store = new InMemoryFileStore();
+                var workspace = new Workspace(store, new InMemorySecretStore(), NullLogger.Instance, SystemClock.Instance);
+                workspace.InitializeAsync().GetAwaiter().GetResult();
+                var profile = workspace.CreateProfileAsync("多词", "multi-term").GetAwaiter().GetResult();
+                var conversation = workspace.CreateConversation(profile, "多词会话");
+                conversation.Messages.Add(new Message { Role = MessageRole.User, Content = "苹果 香蕉" });
+                conversation.Messages.Add(new Message { Role = MessageRole.User, Content = "苹果很好，香蕉也很好" });
+                conversation.Messages.Add(new Message { Role = MessageRole.User, Content = "只有苹果" });
+                workspace.SaveConversationAsync(profile.Slug, conversation).GetAwaiter().GetResult();
+
+                var hits = workspace.Search.SearchAsync("苹果 香蕉", CancellationToken.None, 0, 20).GetAwaiter().GetResult();
+                Check.EqualInt(2, hits.Count, "只返回同时包含两个词的消息");
+                Check.EqualInt(0, hits[0].MessageIndex, "完整短语排最前");
+                Check.EqualInt(1, hits[1].MessageIndex, "分词命中排后");
+            });
+
             Runner.Add("全局搜索", "查询与失效并发时使用稳定索引快照", delegate
             {
                 var store = new InMemoryFileStore();

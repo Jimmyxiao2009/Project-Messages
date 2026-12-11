@@ -11,7 +11,7 @@ namespace Yanshuai.Messages.Ui.Pages
         protected override Task BuildAsync()
         {
             Title("全局搜索","工作区");
-            var query=Field("搜索档案、会话正文与记忆","");
+            var query=Field("搜索档案、会话正文与记忆（空格分词，同时包含）","");
             var scope=Choice("范围",new[]{"全部","档案","会话","记忆"},"全部");
             var profileNames=new System.Collections.Generic.List<string>{"全部档案"};
             var profileIds=new System.Collections.Generic.List<string>{""};
