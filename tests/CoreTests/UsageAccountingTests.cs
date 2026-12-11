@@ -4,6 +4,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Newtonsoft.Json.Linq;
 using Yanshuai.Messages.Core;
+using Yanshuai.Messages.Platform;
 
 namespace Yanshuai.Messages.Tests
 {
@@ -16,7 +17,7 @@ namespace Yanshuai.Messages.Tests
             {
                 Requests.Add(request);
                 var body = request.Url.IndexOf("embeddings", StringComparison.OrdinalIgnoreCase) >= 0
-                    ? "{\"data\":[{\"embedding\":[0.1,0.2,0.3]}]}"
+                    ? "{\"data\":[{\"embedding\":[0.1,0.2,0.3]}],\"usage\":{\"prompt_tokens\":11,\"total_tokens\":11}}"
                     : "{\"choices\":[{\"message\":{\"content\":\"ok\"}}],\"usage\":{\"prompt_tokens\":7,\"completion_tokens\":3}}";
                 return Task.FromResult(new HttpResponseSpec { StatusCode = 200, Body = body, DurationMs = 12, HttpRequests = 1 });
             }
@@ -213,6 +214,68 @@ namespace Yanshuai.Messages.Tests
                 Check.Equal("服务端 outputTokenLimit", models[0].MaxOutputTokensSource, "输出来源");
                 Check.True(models[0].Vision == true, "Gemini 图像输入");
                 Check.Equal("服务端 inputModalities", models[0].VisionSource, "视觉来源");
+            });
+
+            Runner.Add("用量计量", "嵌入请求保留服务端 token、耗时与 HTTP 次数", delegate
+            {
+                var http = new UsageTransport();
+                var api = new ApiProfile
+                {
+                    Id = "embed-api",
+                    Provider = "openai",
+                    Model = "text-embedding-3-small",
+                    Url = "https://example.test/v1/chat/completions"
+                };
+                var embedder = new CloudEmbedder(http, NullLogger.Instance, delegate { return api; }, delegate { return "secret"; });
+                var result = embedder.EmbedWithMetricsAsync("hello", CancellationToken.None).GetAwaiter().GetResult();
+                Check.True(result.Ok, "嵌入成功");
+                Check.EqualInt(3, result.Vector.Length, "向量维度");
+                Check.EqualInt(11, result.InputTokens, "服务端嵌入 token");
+                Check.EqualInt(12, (int)result.DurationMs, "请求耗时");
+                Check.EqualInt(1, result.HttpRequests, "HTTP 次数");
+                Check.Equal("text-embedding-3-small", result.Model, "实际嵌入模型");
+                Check.Equal("example.test", result.Host, "只保留主机名");
+                Check.True(result.RequestId.StartsWith("embedding-", StringComparison.Ordinal), "稳定请求 ID");
+                Check.Equal("https://example.test/v1/embeddings", http.Requests[0].Url, "使用原生嵌入端点");
+            });
+
+            Runner.Add("用量计量", "记忆检索嵌入用量写入会话日志且不冒充聊天 token", delegate
+            {
+                var store = new InMemoryFileStore();
+                var workspace = new Workspace(store, new InMemorySecretStore(), NullLogger.Instance, SystemClock.Instance);
+                workspace.InitializeAsync().GetAwaiter().GetResult();
+                var api = new ApiProfile
+                {
+                    Id = "embed-api",
+                    Provider = "openai",
+                    Model = "text-embedding-3-small",
+                    Url = "https://example.test/v1/chat/completions"
+                };
+                workspace.ApiProfiles.Items.Add(api);
+                workspace.ApiProfiles.DefaultId = api.Id;
+                var profile = workspace.CreateProfileAsync("embedding-usage", null).GetAwaiter().GetResult();
+                profile.Memory.Enabled = true;
+                profile.Memory.RagEnabled = true;
+                var http = new UsageTransport();
+                var embedder = new CloudEmbedder(http, NullLogger.Instance, delegate { return api; }, delegate { return "secret"; });
+                var chat = new ChatService(workspace, store, NullLogger.Instance, SystemClock.Instance, http, null, embedder, null, ToolRegistry.CreateDefault());
+                chat.TechLog = new TokenTechLog(store, NullLogger.Instance);
+                chat.OpenProfileAsync(profile).GetAwaiter().GetResult();
+                chat.StartConversationAsync("", false).GetAwaiter().GetResult();
+                chat.Memory.Add("remember embedding usage", MemoryCategory.Fact, .7, "", MemoryScope.Profile);
+                chat.Memory.SearchAsync("embedding", 5, false, CancellationToken.None).GetAwaiter().GetResult();
+                var entries = chat.TechLog.ReadAsync(profile.Slug, chat.Conversation.Id, 10, CancellationToken.None).GetAwaiter().GetResult();
+                Check.EqualInt(1, entries.Count, "写一条嵌入日志");
+                Check.Equal("embedding", entries[0].Purpose, "用途明确");
+                Check.EqualInt(1, entries[0].EmbeddingCalls, "嵌入调用一次");
+                Check.EqualInt(11, entries[0].EmbeddingTokens, "嵌入 token 单列");
+                Check.EqualInt(0, entries[0].InputTokens, "不混入聊天输入 token");
+                var summary = chat.TechLog.SummarizeAsync(profile.Slug, chat.Conversation.Id, CancellationToken.None).GetAwaiter().GetResult();
+                Check.EqualInt(1, summary.EmbeddingCalls, "摘要累计调用");
+                Check.EqualInt(11, summary.EmbeddingTokens, "摘要累计 token");
+                Check.EqualInt(0, summary.TotalTokens, "聊天 token 总量不被嵌入污染");
+                Check.EqualInt(0, summary.Turns, "嵌入日志不冒充用户轮次");
+                Check.Contains(TokenTechLog.Format(summary, entries), "嵌入：1 次，11 token", "摘要展示嵌入用量");
             });
 
             Runner.Add("用量计量", "无服务端 usage 时本地估算进入会话与请求记录", delegate

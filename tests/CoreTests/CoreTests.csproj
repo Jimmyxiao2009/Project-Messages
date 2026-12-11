@@ -6,7 +6,7 @@
       1) 让 Core 逻辑可以在桌面直接跑（不用每次部署到手机）；
       2) 用 LangVersion 7.3 编译，**任何 C# 7.3 之后的新语法都会在这里编译失败** ——
          这是防止不小心写出 UWP 编译不过的代码的第一道闸。
-    只链接 src\Yanshuai.Messages\Core\**，不含 Platform / Ui。
+    只链接 src\Yanshuai.Messages\Core\**，以及不依赖 UWP 的 CloudEmbedder。
   -->
 
   <PropertyGroup>
@@ -26,6 +26,7 @@
   <ItemGroup>
     <Compile Include="**\*.cs" Exclude="bin\**;obj\**" />
     <Compile Include="..\..\src\Yanshuai.Messages\Core\**\*.cs" />
+    <Compile Include="..\..\src\Yanshuai.Messages\Platform\CloudEmbedder.cs" />
   </ItemGroup>
 
   <ItemGroup>

@@ -60,6 +60,8 @@ namespace Yanshuai.Messages.Core
         [JsonProperty("searchQueries")] public int SearchQueries { get; set; }
         [JsonProperty("searchHttpRequests")] public int SearchHttpRequests { get; set; }
         [JsonProperty("searchResults")] public int SearchResults { get; set; }
+        [JsonProperty("embeddingCalls")] public int EmbeddingCalls { get; set; }
+        [JsonProperty("embeddingTokens")] public int EmbeddingTokens { get; set; }
 
         /// <summary>是否流式。</summary>
         [JsonProperty("stream")] public bool Stream { get; set; }
@@ -81,6 +83,8 @@ namespace Yanshuai.Messages.Core
         public int SearchQueries { get; set; }
         public int SearchHttpRequests { get; set; }
         public int SearchResults { get; set; }
+        public int EmbeddingCalls { get; set; }
+        public int EmbeddingTokens { get; set; }
         public int EstimatedTurns { get; set; }
         public int FailedTurns { get; set; }
         public int SavedTokens { get; set; }
@@ -201,8 +205,10 @@ namespace Yanshuai.Messages.Core
             foreach (var entry in entries)
             {
                 if (entry == null) continue;
-                if (string.Equals(entry.Purpose, "chat", StringComparison.OrdinalIgnoreCase) || entry.Turn > 0) summary.Turns++;
-                if (!string.Equals(entry.Purpose, "chat", StringComparison.OrdinalIgnoreCase) && entry.Turn <= 0)
+                bool isChat = string.Equals(entry.Purpose, "chat", StringComparison.OrdinalIgnoreCase)
+                    || (string.IsNullOrEmpty(entry.Purpose) && entry.Turn > 0);
+                if (isChat) summary.Turns++;
+                if (!isChat)
                 {
                     summary.InputTokens += entry.InputTokens;
                     summary.OutputTokens += entry.OutputTokens;
@@ -211,6 +217,8 @@ namespace Yanshuai.Messages.Core
                     summary.SearchQueries += entry.SearchQueries;
                     summary.SearchHttpRequests += entry.SearchHttpRequests;
                     summary.SearchResults += entry.SearchResults;
+                    summary.EmbeddingCalls += entry.EmbeddingCalls;
+                    summary.EmbeddingTokens += entry.EmbeddingTokens;
                     if (entry.Purpose == "assistant") summary.AssistantCalls += entry.ModelCalls;
                     if (entry.Purpose == "translation") summary.AssistantCalls += entry.ModelCalls;
                     if (entry.Estimated) summary.EstimatedTurns++;
@@ -225,6 +233,8 @@ namespace Yanshuai.Messages.Core
                 summary.SearchQueries += entry.SearchQueries;
                 summary.SearchHttpRequests += entry.SearchHttpRequests;
                 summary.SearchResults += entry.SearchResults;
+                summary.EmbeddingCalls += entry.EmbeddingCalls;
+                summary.EmbeddingTokens += entry.EmbeddingTokens;
                 summary.SavedTokens += entry.SavedTokens;
                 if (entry.Estimated) summary.EstimatedTurns++;
                 if (string.Equals(entry.Error, "partial", StringComparison.OrdinalIgnoreCase)) summary.PartialTurns++;
@@ -275,6 +285,9 @@ namespace Yanshuai.Messages.Core
             if (summary.SearchQueries > 0)
                 sb.Append("联网搜索：").Append(summary.SearchQueries).Append(" 次，HTTP ")
                   .Append(summary.SearchHttpRequests).Append(" 次，结果 ").Append(summary.SearchResults).Append(" 条\n");
+            if (summary.EmbeddingCalls > 0)
+                sb.Append("嵌入：").Append(summary.EmbeddingCalls).Append(" 次，")
+                  .Append(summary.EmbeddingTokens).Append(" token\n");
             sb.Append("总耗时：").Append(summary.TotalSeconds).Append(" 秒\n");
             if (summary.TimedTurns > 0)
                 sb.Append("平均首字：").Append(summary.AverageFirstTokenMs.ToString("0", CultureInfo.InvariantCulture)).Append(" ms\n");

@@ -107,6 +107,9 @@ namespace Yanshuai.Messages.Core
         private MemoryOptions _options = new MemoryOptions();
         private bool _globalEnabled;
 
+        /// <summary>嵌入调用计量；只包含元数据，由编排层决定写入哪个会话。</summary>
+        public Action<EmbeddingCallResult> UsageReporter { get; set; }
+
         public MemoryService(IFileStore store, ILogger log, IClock clock, IEmbedder embedder)
         {
             _store = store;
@@ -521,7 +524,7 @@ namespace Yanshuai.Messages.Core
             {
                 try
                 {
-                    queryVector = await _embedder.EmbedAsync(query, ct).ConfigureAwait(false);
+                    queryVector = await EmbedAsync(query, ct).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) { throw; }
                 catch (Exception)
@@ -864,6 +867,22 @@ namespace Yanshuai.Messages.Core
             return computed;
         }
 
+        private async Task<float[]> EmbedAsync(string text, CancellationToken ct)
+        {
+            var measured = _embedder as IMeasuredEmbedder;
+            if (measured == null) return await _embedder.EmbedAsync(text, ct).ConfigureAwait(false);
+            var result = await measured.EmbedWithMetricsAsync(text, ct).ConfigureAwait(false);
+            if (result != null && UsageReporter != null)
+            {
+                try { UsageReporter(result); }
+                catch (Exception ex)
+                {
+                    if (_log != null) _log.Log(LogLevel.Warning, "memory", "嵌入用量上报失败：" + ex.GetType().Name);
+                }
+            }
+            return result != null ? result.Vector : null;
+        }
+
         private async Task<int> IndexFileVectorsAsync(MemoryFile file, CancellationToken ct)
         {
             if (file.Items == null) file.Items = new List<MemoryItem>();
@@ -879,7 +898,7 @@ namespace Yanshuai.Messages.Core
                 if (exists) continue;
                 try
                 {
-                    var vector = await _embedder.EmbedAsync(item.Text, ct).ConfigureAwait(false);
+                    var vector = await EmbedAsync(item.Text, ct).ConfigureAwait(false);
                     if (vector != null && vector.Length > 0)
                     {
                         lock (_stateGate)

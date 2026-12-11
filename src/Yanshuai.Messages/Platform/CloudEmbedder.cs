@@ -8,6 +8,7 @@
 // 之后一律走 BM25 关键词检索 —— 不让 RAG 的失败拖慢每次对话。
 
 using System;
+using System.Diagnostics;
 using System.Globalization;
 using System.Threading;
 using System.Threading.Tasks;
@@ -16,7 +17,7 @@ using Yanshuai.Messages.Core;
 
 namespace Yanshuai.Messages.Platform
 {
-    public sealed class CloudEmbedder : IEmbedder
+    public sealed class CloudEmbedder : IMeasuredEmbedder
     {
         private readonly IHttpTransport _http;
         private readonly ILogger _log;
@@ -68,21 +69,53 @@ namespace Yanshuai.Messages.Platform
 
         public async Task<float[]> EmbedAsync(string text, CancellationToken ct)
         {
-            if (!IsAvailable || string.IsNullOrWhiteSpace(text)) return null;
+            var result = await EmbedWithMetricsAsync(text, ct).ConfigureAwait(false);
+            return result != null ? result.Vector : null;
+        }
+
+        public async Task<EmbeddingCallResult> EmbedWithMetricsAsync(string text, CancellationToken ct)
+        {
+            var started = DateTimeOffset.UtcNow;
+            var watch = Stopwatch.StartNew();
+            var result = new EmbeddingCallResult
+            {
+                RequestId = "embedding-" + Guid.NewGuid().ToString("N"),
+                StartedAtUtc = started
+            };
+            if (!IsAvailable || string.IsNullOrWhiteSpace(text))
+            {
+                result.ErrorCode = "unavailable";
+                return FinishEmbedding(result, watch);
+            }
             var api = _apiResolver();
+            result.Model = !string.IsNullOrEmpty(api.SubModel) ? api.SubModel : api.Model;
+            result.Provider = api.Provider;
+            Uri host;
+            if (Uri.TryCreate(api.EffectiveUrl, UriKind.Absolute, out host)) result.Host = host.Host;
             var key = _keyResolver != null ? _keyResolver(api) : "";
-            if (string.IsNullOrEmpty(key)) return null;
+            if (string.IsNullOrEmpty(key))
+            {
+                result.ErrorCode = "missing_key";
+                return FinishEmbedding(result, watch);
+            }
 
             var url = DeriveEmbeddingsUrl(api.EffectiveUrl);
-            if (string.IsNullOrEmpty(url)) return null;
+            if (string.IsNullOrEmpty(url))
+            {
+                result.ErrorCode = "invalid_endpoint";
+                return FinishEmbedding(result, watch);
+            }
 
-            var model = !string.IsNullOrEmpty(api.SubModel) ? api.SubModel : api.Model;
+            var model = result.Model;
             if (!(string.Equals(model, "text-embedding-3-small", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(model, "text-embedding-3-large", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(model, "text-embedding-ada-002", StringComparison.OrdinalIgnoreCase) ||
                 model.IndexOf("embedding", StringComparison.OrdinalIgnoreCase) >= 0 ||
                 model.IndexOf("embed-", StringComparison.OrdinalIgnoreCase) >= 0))
-                return null;
+            {
+                result.ErrorCode = "unsupported_model";
+                return FinishEmbedding(result, watch);
+            }
 
             var body = new JObject
             {
@@ -115,23 +148,29 @@ namespace Yanshuai.Messages.Platform
 
             try
             {
+                result.HttpRequests = 1;
                 var response = await _http.SendAsync(spec, ct).ConfigureAwait(false);
+                result.DurationMs = response.DurationMs;
                 if (!response.IsSuccess)
                 {
+                    result.ErrorCode = "http_" + response.StatusCode.ToString(CultureInfo.InvariantCulture);
                     RegisterFailure("HTTP " + response.StatusCode.ToString(CultureInfo.InvariantCulture));
-                    return null;
+                    return FinishEmbedding(result, watch);
                 }
 
                 var vector = ParseEmbedding(response.Body);
                 if (vector == null || vector.Length == 0)
                 {
+                    result.ErrorCode = "invalid_response";
                     RegisterFailure("空向量");
-                    return null;
+                    return FinishEmbedding(result, watch);
                 }
 
+                result.Vector = vector;
+                result.InputTokens = ParseInputTokens(response.Body);
                 _dimensions = vector.Length;
                 _failures = 0;
-                return vector;
+                return FinishEmbedding(result, watch);
             }
             catch (OperationCanceledException)
             {
@@ -139,9 +178,35 @@ namespace Yanshuai.Messages.Platform
             }
             catch (Exception)
             {
+                result.ErrorCode = "network_error";
                 RegisterFailure("网络错误");
-                return null;
+                return FinishEmbedding(result, watch);
             }
+        }
+
+        private static EmbeddingCallResult FinishEmbedding(EmbeddingCallResult result, Stopwatch watch)
+        {
+            watch.Stop();
+            if (result.DurationMs <= 0) result.DurationMs = watch.ElapsedMilliseconds;
+            return result;
+        }
+
+        private static int ParseInputTokens(string body)
+        {
+            if (string.IsNullOrWhiteSpace(body)) return 0;
+            try
+            {
+                var root = JObject.Parse(body);
+                var usage = root["usage"];
+                if (usage == null) return 0;
+                int value;
+                if (int.TryParse((string)usage["prompt_tokens"], NumberStyles.Integer, CultureInfo.InvariantCulture, out value)) return value;
+                if (int.TryParse((string)usage["promptTokens"], NumberStyles.Integer, CultureInfo.InvariantCulture, out value)) return value;
+                if (int.TryParse((string)usage["total_tokens"], NumberStyles.Integer, CultureInfo.InvariantCulture, out value)) return value;
+                if (int.TryParse((string)usage["totalTokens"], NumberStyles.Integer, CultureInfo.InvariantCulture, out value)) return value;
+            }
+            catch (Exception) { }
+            return 0;
         }
 
         private void RegisterFailure(string reason)

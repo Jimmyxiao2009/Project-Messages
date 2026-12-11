@@ -39,6 +39,7 @@ namespace Yanshuai.Messages.Core
         private readonly object _usageGate = new object();
         private readonly List<UsageInfo> _backgroundUsage = new List<UsageInfo>();
         private bool _backgroundUsageRecorded;
+        private int _memoryUsageContextVersion;
 
         public ChatService(
             Workspace workspace,
@@ -146,6 +147,8 @@ namespace Yanshuai.Messages.Core
             _openedProfileId = profile.Id;
             Api = _workspace.ApiProfiles.Resolve(profile.Api.ProfileId);
 
+            if (Memory != null) Memory.UsageReporter = null;
+            _memoryUsageContextVersion++;
             Memory = new MemoryService(_store, _log, _clock, _embedder);
             bool useGlobal = _workspace.Settings.GlobalMemoryEnabled && profile.Memory.UseGlobal;
             Memory.Configure(profile.Memory, useGlobal);
@@ -165,8 +168,17 @@ namespace Yanshuai.Messages.Core
             bool conversationChanged = !string.Equals(_openedConversationId, conversation.Id, StringComparison.Ordinal);
             Conversation = conversation;
             _openedConversationId = conversation.Id;
-            if (conversationChanged) ResetPermissionLevel();
+            if (conversationChanged)
+            {
+                ResetPermissionLevel();
+                _memoryUsageContextVersion++;
+            }
             State = RunState.Idle;
+            var usageSlug = Profile.Slug;
+            var usageConversationId = conversation.Id;
+            var usageVersion = _memoryUsageContextVersion;
+            if (Memory != null)
+                Memory.UsageReporter = record => RecordEmbedding(usageSlug, usageConversationId, usageVersion, record);
 
             // 轮次编号接上历史：日志里的 turn 要和用户看到的"第几轮"对得上，
             // 从 0 重新数会让一个开了很久的会话每轮都显示 #1。
@@ -203,6 +215,13 @@ namespace Yanshuai.Messages.Core
             Conversation = conversation;
             _openedConversationId = conversation.Id;
             ResetPermissionLevel();
+            _memoryUsageContextVersion++;
+            TurnCounter = 0;
+            var usageSlug = Profile.Slug;
+            var usageConversationId = conversation.Id;
+            var usageVersion = _memoryUsageContextVersion;
+            if (Memory != null)
+                Memory.UsageReporter = record => RecordEmbedding(usageSlug, usageConversationId, usageVersion, record);
             IsDraft = !persist;
             if (persist) await _workspace.SaveConversationAsync(Profile.Slug, conversation).ConfigureAwait(false);
             return conversation;
@@ -1016,6 +1035,28 @@ namespace Yanshuai.Messages.Core
                 SearchQueries = 1,
                 SearchHttpRequests = response.HttpRequests,
                 SearchResults = response.Results != null ? response.Results.Count : 0
+            }, CancellationToken.None).GetAwaiter().GetResult();
+        }
+
+        private void RecordEmbedding(string slug, string conversationId, int contextVersion, EmbeddingCallResult result)
+        {
+            if (result == null || TechLog == null || contextVersion != _memoryUsageContextVersion) return;
+            TechLog.AppendAsync(slug, conversationId, new TechLogEntry
+            {
+                At = result.StartedAtUtc,
+                Turn = TurnCounter,
+                Model = result.Model,
+                Provider = result.Provider,
+                Host = result.Host,
+                InputTokens = 0,
+                OutputTokens = 0,
+                DurationMs = result.DurationMs,
+                HttpRequests = result.HttpRequests,
+                RequestId = result.RequestId,
+                Purpose = "embedding",
+                Error = result.ErrorCode ?? "",
+                EmbeddingCalls = 1,
+                EmbeddingTokens = result.InputTokens
             }, CancellationToken.None).GetAwaiter().GetResult();
         }
 

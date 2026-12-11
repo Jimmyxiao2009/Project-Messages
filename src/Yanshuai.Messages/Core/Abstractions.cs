@@ -174,6 +174,28 @@ namespace Yanshuai.Messages.Core
         Task<float[]> EmbedAsync(string text, CancellationToken ct);
     }
 
+    /// <summary>嵌入请求的可计量结果；不包含输入正文。</summary>
+    public sealed class EmbeddingCallResult
+    {
+        public float[] Vector { get; set; }
+        public string RequestId { get; set; } = "";
+        public string Model { get; set; } = "";
+        public string Provider { get; set; } = "";
+        public string Host { get; set; } = "";
+        public DateTimeOffset StartedAtUtc { get; set; } = DateTimeOffset.UtcNow;
+        public long DurationMs { get; set; }
+        public int HttpRequests { get; set; }
+        public int InputTokens { get; set; }
+        public string ErrorCode { get; set; } = "";
+        public bool Ok { get { return Vector != null && Vector.Length > 0 && string.IsNullOrEmpty(ErrorCode); } }
+    }
+
+    /// <summary>可选的嵌入计量接口；旧 IEmbedder 实现无需改动。</summary>
+    public interface IMeasuredEmbedder : IEmbedder
+    {
+        Task<EmbeddingCallResult> EmbedWithMetricsAsync(string text, CancellationToken ct);
+    }
+
     // ─────────────────────────────────────────────────────────────────────
     // 设备能力（日历 / 联系人 / 拨号 / 短信 / 启动应用 / 媒体键 / 读图）
     // ─────────────────────────────────────────────────────────────────────
