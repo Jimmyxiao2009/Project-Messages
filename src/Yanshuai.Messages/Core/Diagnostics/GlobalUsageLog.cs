@@ -26,6 +26,7 @@ namespace Yanshuai.Messages.Core
         public string ProfileSlug { get; set; } = "";
         public string ConversationId { get; set; } = "";
         public TechLogEntry Entry { get; set; }
+        public ModelCostEstimate Cost { get; set; }
     }
 
     public sealed class GlobalUsageGroup
@@ -128,9 +129,9 @@ namespace Yanshuai.Messages.Core
                             AddGroup(providerGroups, string.IsNullOrWhiteSpace(entry.Provider) ? "unknown" : entry.Provider, entry);
                             AddGroup(purposeGroups, string.IsNullOrEmpty(entry.Purpose) ? "chat" : entry.Purpose, entry);
                             AddGroup(dayGroups, entry.At.UtcDateTime.Date, entry);
-                            AddCost(costs, entry, priceMap, ambiguousPrices);
+                            var cost = AddCost(costs, entry, priceMap, ambiguousPrices);
                             if (filter.MaxRecords <= 0 || report.Records.Count < filter.MaxRecords)
-                                report.Records.Add(new GlobalUsageRecord { ProfileSlug = slug, ConversationId = conversationId, Entry = entry });
+                                report.Records.Add(new GlobalUsageRecord { ProfileSlug = slug, ConversationId = conversationId, Entry = entry, Cost = cost });
                             else report.Truncated = true;
                         }
                     }
@@ -199,7 +200,7 @@ namespace Yanshuai.Messages.Core
             }
         }
 
-        private static void AddCost(Dictionary<string, CurrencyUsageCost> costs, TechLogEntry entry,
+        private static ModelCostEstimate AddCost(Dictionary<string, CurrencyUsageCost> costs, TechLogEntry entry,
             Dictionary<string, ModelPrice> prices, HashSet<string> ambiguous)
         {
             ModelPrice price;
@@ -219,6 +220,7 @@ namespace Yanshuai.Messages.Core
                 cost.KnownRecords++;
                 if (estimate.Partial) cost.PartialRecords++;
             }
+            return estimate;
         }
 
         private static void AddGroup(Dictionary<string, GlobalUsageGroup> groups, string key, TechLogEntry entry)
@@ -310,7 +312,7 @@ namespace Yanshuai.Messages.Core
         public static string ToCsv(GlobalUsageReport report)
         {
             var sb = new StringBuilder();
-            sb.Append("at,profile,conversation,purpose,model,provider,input,output,cached,estimated,durationMs,firstTokenMs,httpRequests,modelCalls,toolCalls,compressed,savedTokens,error,requestId\n");
+            sb.Append("at,profile,conversation,purpose,model,provider,input,output,cached,estimated,durationMs,firstTokenMs,httpRequests,modelCalls,toolCalls,compressed,savedTokens,cost,costCurrency,costKnown,costPartial,error,requestId\n");
             if (report == null) return sb.ToString();
             foreach (var record in report.Records)
             {
@@ -332,6 +334,10 @@ namespace Yanshuai.Messages.Core
                     .Append(e.ToolCalls.ToString(CultureInfo.InvariantCulture)).Append(',')
                     .Append(e.Compressed ? "true" : "false").Append(',')
                     .Append(e.SavedTokens.ToString(CultureInfo.InvariantCulture)).Append(',')
+                    .Append((record.Cost != null ? record.Cost.Total : 0).ToString("0.000000", CultureInfo.InvariantCulture)).Append(',')
+                    .Append(Csv(record.Cost != null ? record.Cost.Currency : "")).Append(',')
+                    .Append(record.Cost != null && record.Cost.Known ? "true" : "false").Append(',')
+                    .Append(record.Cost != null && record.Cost.Partial ? "true" : "false").Append(',')
                     .Append(Csv(e.Error)).Append(',')
                     .Append(Csv(e.RequestId)).Append('\n');
             }

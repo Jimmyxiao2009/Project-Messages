@@ -377,6 +377,9 @@ namespace Yanshuai.Messages.Tests
                 Check.True(unknown != null, "未知币种单列");
                 Check.EqualInt(1, unknown.UnknownRecords, "未知价格不按免费");
                 Check.Contains(GlobalUsageLog.Format(report), "非发票", "成本边界提示");
+                var csv = GlobalUsageLog.ToCsv(report);
+                Check.Contains(csv, "5.720000,USD,true,false", "CSV 导出分记录成本与已知状态");
+                Check.Contains(csv, "0.000000,,false,false", "CSV 未知成本不伪造免费");
             });
 
             Runner.Add("用量计量", "Gemini 目录保留输出上限与逐字段来源", delegate
