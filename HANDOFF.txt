@@ -37,7 +37,7 @@ AlterGate 固定发布 https://github.com/MoonlightLabCN/Project-AlterGate/relea
    https://github.com/MoonlightLabCN/Project-AlterGate
 
 其他已确认的功能缺口
-- 2026-12-11 请求级性能计量（待提交）：四 Provider 与翻译返回请求耗时/首字延迟/HTTP 次数，AgentRunner、ChatService 和 TokenTechLog 贯通；副手与子代理日志保留实际模型/Provider/Host，不再写父模型或空白；摘要新增 partial 与平均首字。新增 Provider 耗时/副手日志回归，Core 474/474，ARM Release/.NET Native 构建与 APPX 身份/Python 载荷校验通过。真实 Provider 语义与账单未验。
+- 2026-12-11 请求级性能计量（提交 `22436ba`）：四 Provider 与翻译返回请求耗时/首字延迟/HTTP 次数，AgentRunner、ChatService 和 TokenTechLog 贯通；副手与子代理日志保留实际模型/Provider/Host，不再写父模型或空白；摘要新增 partial 与平均首字。新增 Provider 耗时/副手日志回归，Core 474/474，ARM Release/.NET Native 构建与 APPX 身份/Python 载荷校验通过。真实 Provider 语义与账单未验。
 - 2026-12-11 Feature Completion P0 已修（提交 `099a002`）：PyUwp PE 预检按宿主架构与 ARMNT ABI 精确判断，运行时与 CI/APPX 共用 PythonRuntimePayload 规则；旧 mcp_call 纳入敏感审批并使用稳定 server/tool/参数权限键；后台记忆抽取冻结档案/会话/模型/输入快照，删除、移动、策略变化时放弃写入，MemoryService 同文件三方合并避免并发覆盖；聊天「+」加入照片/文件、工具总开关、联网搜索、Python、MCP、Skills、会话设置入口，档案工具页可真实配置工具与技能。Core 445/445，ARM Release/.NET Native 构建通过，产物 Identity 仍为 com.yanshuai.messages / CN=LockWizard / 1.3.17.3 / arm，包内 ARMNT DLL 2 个与 Lib 2026 个文件通过共享校验。真机与真实服务未验。
 - 2026-12-11 搜索密钥分源（提交 `2f9d1b5`）：SearchSettings 新增 ProviderApiKeys，Workspace 按 search.provider.<源> 存入 SecretStore，旧 search.default 仅作迁移回退；设置页切换源时同步载入该源密钥。搜索专项 11/11，Core 471/471，ARM Release/.NET Native 构建与 APPX 身份/Python 载荷校验通过。真实搜索服务与费用未验。
 - 2026-12-11 页面交互健壮性（提交 `03509ef`）：DetailPage 防止工作中重复返回/导航，取消与返回不再经过双重 Safe，空保存动作与软键盘保存入口已防护；ARM Release/.NET Native 构建与 APPX 身份/Python 载荷校验通过。W10M 179 屏视觉/触控/旋转仍未真机验收。
