@@ -106,6 +106,31 @@ namespace Yanshuai.Messages.Tests
                     Check.True(item.GetType().GetField("Messages") == null, "索引只保留元数据，不缓存消息正文");
             });
 
+            Runner.Add("全局搜索", "相关性排序且不再每会话静默截断", delegate
+            {
+                var store = new InMemoryFileStore();
+                var workspace = new Workspace(store, new InMemorySecretStore(), NullLogger.Instance, SystemClock.Instance);
+                workspace.InitializeAsync().GetAwaiter().GetResult();
+                var profile = workspace.CreateProfileAsync("评分", "scoring").GetAwaiter().GetResult();
+                var many = workspace.CreateConversation(profile, "普通会话");
+                for (int i = 0; i < 7; i++)
+                    many.Messages.Add(new Message { Role = MessageRole.User, Content = "前缀 关键词 后缀 " + i });
+                workspace.SaveConversationAsync(profile.Slug, many).GetAwaiter().GetResult();
+                var exact = workspace.CreateConversation(profile, "关键词");
+                exact.Messages.Add(new Message { Role = MessageRole.User, Content = "其他内容" });
+                workspace.SaveConversationAsync(profile.Slug, exact).GetAwaiter().GetResult();
+
+                var hits = workspace.Search.SearchAsync("关键词", CancellationToken.None, 0, 20).GetAwaiter().GetResult();
+                Check.Equal("关键词", hits[0].Title, "标题精确匹配排最前");
+                int messageHits = 0;
+                for (int i = 0; i < hits.Count; i++)
+                {
+                    if (hits[i].Id == many.Id && hits[i].MessageId != null) messageHits++;
+                    if (i > 0) Check.True(hits[i - 1].Score >= hits[i].Score, "结果按分数降序");
+                }
+                Check.EqualInt(7, messageHits, "同一会话七条命中全部保留");
+            });
+
             Runner.Add("全局搜索", "查询与失效并发时使用稳定索引快照", delegate
             {
                 var store = new InMemoryFileStore();

@@ -15,6 +15,7 @@ namespace Yanshuai.Messages.Core
         public string Preview;
         public string MessageId;
         public int MessageIndex = -1;
+        public int Score;
     }
 
     /// <summary>工作区搜索。会话正文按工作区版本缓存，命中定位到具体消息而不是整份会话。</summary>
@@ -86,44 +87,40 @@ namespace Yanshuai.Messages.Core
             }
             finally { _indexGate.Release(); }
 
-            int matched = 0;
-            Func<WorkspaceSearchHit, bool> add = delegate (WorkspaceSearchHit hit)
-            {
-                matched++;
-                if (matched <= offset) return true;
-                if (result.Count < limit) result.Add(hit);
-                return result.Count < limit;
-            };
+            long requested = (long)offset + limit;
+            if (requested > int.MaxValue) throw new ArgumentOutOfRangeException("offset", "分页范围过大。");
+            var top = new BoundedHits((int)requested);
 
             foreach (var profile in _workspace.Profiles)
             {
                 ct.ThrowIfCancellationRequested();
-                if (Contains(profile.Name + " " + profile.Persona.Description, query))
+                int score = MatchScore(profile.Name, query, 100) + MatchScore(profile.Persona.Description, query, 20);
+                if (score > 0)
                 {
-                    if (!add(new WorkspaceSearchHit
+                    top.Add(new WorkspaceSearchHit
                     {
                         Kind = "profile", ProfileId = profile.Id, Title = profile.Name,
-                        Preview = TextUtil.Truncate(profile.Persona.Description, 120)
-                    })) return result;
+                        Preview = TextUtil.Truncate(profile.Persona.Description, 120), Score = score
+                    });
                 }
             }
 
             foreach (var conversation in conversations)
             {
                 ct.ThrowIfCancellationRequested();
-                if (Contains(conversation.Title, query))
+                int titleScore = MatchScore(conversation.Title, query, 80);
+                if (titleScore > 0)
                 {
-                    if (!add(new WorkspaceSearchHit
+                    top.Add(new WorkspaceSearchHit
                     {
                         Kind = "conversation", ProfileId = conversation.ProfileId, Id = conversation.Id,
-                        Title = conversation.Title, Preview = conversation.Preview
-                    })) return result;
+                        Title = conversation.Title, Preview = conversation.Preview, Score = titleScore
+                    });
                 }
 
-                // 一次只在内存里保留一份会话正文，避免把整个工作区的消息缓存进 ARM 堆。
+                // 一次只在内存里保留一份会话正文；所有命中进入有界 Top-K，不静默丢弃每会话后续结果。
                 var full = await _workspace.LoadConversationAsync(conversation.ProfileSlug, conversation.Id).ConfigureAwait(false);
                 if (full == null || full.Messages == null) continue;
-                int perConversation = 0;
                 for (int i = 0; i < full.Messages.Count; i++)
                 {
                     ct.ThrowIfCancellationRequested();
@@ -132,14 +129,14 @@ namespace Yanshuai.Messages.Core
                     if (string.IsNullOrEmpty(content)) content = message.Content ?? "";
                     int at = content.IndexOf(query, StringComparison.CurrentCultureIgnoreCase);
                     if (at < 0) continue;
-                    if (!add(new WorkspaceSearchHit
+                    int score = 10 + MatchScore(content, query, 0) + (titleScore > 0 ? 15 : 0);
+                    top.Add(new WorkspaceSearchHit
                     {
                         Kind = "conversation", ProfileId = conversation.ProfileId, Id = conversation.Id,
                         Title = conversation.Title + " · 第 " + (i + 1) + " 条消息",
                         Preview = Snippet(content, at, query.Length),
-                        MessageId = message.Id, MessageIndex = i
-                    })) return result;
-                    if (++perConversation >= 5) break;
+                        MessageId = message.Id, MessageIndex = i, Score = score
+                    });
                 }
             }
 
@@ -152,13 +149,14 @@ namespace Yanshuai.Messages.Core
                     foreach (var item in memory.Items)
                     {
                         ct.ThrowIfCancellationRequested();
-                        if (Contains(item.Text, query))
+                        int score = MatchScore(item.Text, query, 30);
+                        if (score > 0)
                         {
-                            if (!add(new WorkspaceSearchHit
+                            top.Add(new WorkspaceSearchHit
                             {
                                 Kind = "memory", ProfileId = profile.Id, Id = item.Id,
-                                Title = item.Text, Preview = MemoryCategories.Label(item.Category)
-                            })) return result;
+                                Title = item.Text, Preview = MemoryCategories.Label(item.Category), Score = score
+                            });
                         }
                     }
             }
@@ -168,15 +166,81 @@ namespace Yanshuai.Messages.Core
                 foreach (var item in global.Items)
                 {
                     ct.ThrowIfCancellationRequested();
-                    if (Contains(item.Text, query))
+                    int score = MatchScore(item.Text, query, 30);
+                    if (score > 0)
                     {
-                        if (!add(new WorkspaceSearchHit
+                        top.Add(new WorkspaceSearchHit
                         {
-                            Kind = "global-memory", Id = item.Id, Title = item.Text, Preview = "全局记忆"
-                        })) return result;
+                            Kind = "global-memory", Id = item.Id, Title = item.Text, Preview = "全局记忆", Score = score
+                        });
                     }
                 }
-            return result;
+            return top.GetRange(offset, limit);
+        }
+
+        private static int MatchScore(string text, string query, int baseScore)
+        {
+            if (string.IsNullOrEmpty(text)) return 0;
+            int first = text.IndexOf(query, StringComparison.CurrentCultureIgnoreCase);
+            if (first < 0) return 0;
+            int score = baseScore;
+            if (string.Equals(text.Trim(), query, StringComparison.CurrentCultureIgnoreCase)) score += 100;
+            else if (first == 0) score += 40;
+            int count = 1;
+            int from = first + query.Length;
+            while (from < text.Length)
+            {
+                int next = text.IndexOf(query, from, StringComparison.CurrentCultureIgnoreCase);
+                if (next < 0) break;
+                count++;
+                from = next + query.Length;
+            }
+            return score + Math.Min(20, (count - 1) * 2);
+        }
+
+        private sealed class BoundedHits
+        {
+            private readonly int _capacity;
+            private readonly List<WorkspaceSearchHit> _items = new List<WorkspaceSearchHit>();
+
+            public BoundedHits(int capacity)
+            {
+                _capacity = Math.Max(1, capacity);
+            }
+
+            public void Add(WorkspaceSearchHit hit)
+            {
+                if (hit == null) return;
+                _items.Add(hit);
+                if (_items.Count >= _capacity * 2) Trim();
+            }
+
+            public List<WorkspaceSearchHit> GetRange(int offset, int limit)
+            {
+                Trim();
+                if (offset >= _items.Count) return new List<WorkspaceSearchHit>();
+                int count = Math.Min(limit, _items.Count - offset);
+                return _items.GetRange(offset, count);
+            }
+
+            private void Trim()
+            {
+                _items.Sort(Compare);
+                if (_items.Count > _capacity) _items.RemoveRange(_capacity, _items.Count - _capacity);
+            }
+
+            private static int Compare(WorkspaceSearchHit a, WorkspaceSearchHit b)
+            {
+                int score = b.Score.CompareTo(a.Score);
+                if (score != 0) return score;
+                int title = string.Compare(a.Title ?? "", b.Title ?? "", StringComparison.OrdinalIgnoreCase);
+                if (title != 0) return title;
+                int kind = string.Compare(a.Kind ?? "", b.Kind ?? "", StringComparison.Ordinal);
+                if (kind != 0) return kind;
+                int id = string.Compare((a.Id ?? "") + ":" + (a.MessageId ?? ""), (b.Id ?? "") + ":" + (b.MessageId ?? ""), StringComparison.Ordinal);
+                if (id != 0) return id;
+                return a.MessageIndex.CompareTo(b.MessageIndex);
+            }
         }
 
         private async Task RebuildConversationIndexAsync(CancellationToken ct)
