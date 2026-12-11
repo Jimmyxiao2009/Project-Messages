@@ -12,31 +12,88 @@ namespace Yanshuai.Messages.Ui.Pages
     {
         protected override Task BuildAsync()
         {
-            // 工具全部常开、不可逐项修改。能否执行看对话页的「权限审批」三档。
-            Title("内置工具", "模型与能力");
-            Text("所有工具默认启用。能不能真的执行，由对话页「+」里的权限审批决定：仅可查看 / 工作区内修改 / 完全访问。", true);
-            foreach (var group in S.Registry.All.OrderBy(x => x.Group).GroupBy(x => x.Group)) {
-                Section(group.Key.ToString());
-                foreach (var tool in group) {
-                    Link<ToolDetailsPage>(tool.Name + (tool.IsSensitive ? " · 需批准" : ""), tool.Description, null, tool);
+            Title("工具与能力", "模型与能力");
+            Text("档案决定默认工具集合；会话可在「+」菜单里临时覆盖。权限档位仍决定敏感操作是否允许执行。", true);
+            var allTools = S.Registry.All.OrderBy(x => x.Group).ThenBy(x => x.Name).ToList();
+            if (Context.Profile == null)
+            {
+                foreach (var group in allTools.GroupBy(x => x.Group))
+                {
+                    Section(group.Key.ToString());
+                    foreach (var tool in group)
+                        Link<ToolDetailsPage>(tool.Name + (tool.IsSensitive ? " · 需批准" : ""), tool.Description, null, tool);
                 }
             }
-            if (Context.Profile != null)
+            else
             {
                 var profile = Context.Profile;
+                Section("此档案");
+                var toolsEnabled = Toggle("启用工具", profile.Tools.ToolsEnabled,
+                    "关闭后该档案默认走纯对话；会话仍可单独覆盖。");
+                var scriptEnabled = Toggle("允许 Python 与包管理", profile.Tools.ScriptEnabled,
+                    "启用后还要通过会话权限审批才能执行任意代码。");
+                var maxTurns = Field("单轮最大工具调用轮数", profile.Tools.MaxToolTurns.ToString());
+
+                Section("内置工具");
+                var enabled = new HashSet<string>(profile.Tools.Enabled ?? new List<string>(), StringComparer.Ordinal);
+                var toolChecks = new Dictionary<string, CheckBox>(StringComparer.Ordinal);
+                foreach (var tool in allTools)
+                {
+                    var check = Check(tool.Name + (tool.IsSensitive ? " · 需批准" : ""),
+                        enabled.Count == 0 || enabled.Contains(tool.Name));
+                    check.IsEnabled = toolsEnabled.IsOn;
+                    toolChecks[tool.Name] = check;
+                }
+                toolsEnabled.Toggled += delegate
+                {
+                    foreach (var check in toolChecks.Values) check.IsEnabled = toolsEnabled.IsOn;
+                };
+                Text("全部勾选等于使用全部默认工具；至少保留一个，或关闭上面的总开关。", true);
+
+                Section("Skills");
+                var useAllSkills = Toggle("使用全部技能", profile.Tools.UseAllSkills);
+                var selectedSkills = new HashSet<string>(profile.Tools.Skills ?? new List<string>(), StringComparer.Ordinal);
+                var skillChecks = new Dictionary<string, CheckBox>(StringComparer.Ordinal);
+                foreach (var skill in W.Skills)
+                {
+                    var check = Check(skill.Name + (skill.Enabled ? "" : " · 已停用"),
+                        useAllSkills.IsOn || selectedSkills.Contains(skill.Id));
+                    check.IsEnabled = !useAllSkills.IsOn;
+                    skillChecks[skill.Id] = check;
+                }
+                useAllSkills.Toggled += delegate
+                {
+                    foreach (var check in skillChecks.Values) check.IsEnabled = !useAllSkills.IsOn;
+                };
+
                 Section("此档案使用的 MCP 服务器");
-                var selected = new Dictionary<string, CheckBox>();
+                var selectedMcp = new HashSet<string>(profile.Tools.McpServers ?? new List<string>(), StringComparer.OrdinalIgnoreCase);
+                var mcpChecks = new Dictionary<string, CheckBox>(StringComparer.Ordinal);
                 foreach (var server in W.McpServers)
-                    selected[server.Id] = Check(server.Name, profile.Tools.McpServers.Contains(server.Id) ||
-                        profile.Tools.McpServers.Any(name => string.Equals(name, server.Name, StringComparison.OrdinalIgnoreCase)));
-                if (selected.Count > 0)
-                    Save(async delegate
-                    {
-                        RequireIdle();
-                        profile.Tools.McpServers = selected.Where(item => item.Value.IsChecked == true).Select(item => item.Key).ToList();
-                        await W.SaveProfileAsync(profile);
-                    });
+                {
+                    var check = Check(server.Name + (server.Enabled ? "" : " · 已停用"),
+                        selectedMcp.Contains(server.Id) || selectedMcp.Contains(server.Name));
+                    mcpChecks[server.Id] = check;
+                }
+
+                Save(async delegate
+                {
+                    RequireIdle();
+                    profile.Tools.ToolsEnabled = toolsEnabled.IsOn;
+                    profile.Tools.ScriptEnabled = scriptEnabled.IsOn;
+                    profile.Tools.MaxToolTurns = Int(maxTurns, 1, 50);
+                    var chosen = toolChecks.Where(x => x.Value.IsChecked == true).Select(x => x.Key).ToList();
+                    if (profile.Tools.ToolsEnabled && chosen.Count == 0)
+                        throw new InvalidOperationException("请至少选择一个内置工具，或关闭「启用工具」。");
+                    profile.Tools.Enabled = chosen.Count == allTools.Count ? new List<string>() : chosen;
+                    profile.Tools.UseAllSkills = useAllSkills.IsOn;
+                    profile.Tools.Skills = useAllSkills.IsOn ? new List<string>()
+                        : skillChecks.Where(x => x.Value.IsChecked == true).Select(x => x.Key).ToList();
+                    profile.Tools.McpServers = mcpChecks.Where(x => x.Value.IsChecked == true).Select(x => x.Key).ToList();
+                    await W.SaveProfileAsync(profile);
+                });
             }
+
             Section("扩展");
             Link<ExtensionsPage>("MCP 服务器", W.McpServers.Count + " 个配置", "mcp");
             Link<ExtensionsPage>("技能", W.Skills.Count + " 个", "skills");
@@ -56,7 +113,8 @@ namespace Yanshuai.Messages.Ui.Pages
             }
             if (tool == null || tool.Name == "run_python") {
                 Text(S.ScriptRuntime.IsAvailable ? "PyUwp 运行时可用。" : "此设备没有可用的 Python 运行时。");
-                Text("运行时可用时，是否允许执行由对话中的权限档位决定。", true);
+                if (!string.IsNullOrEmpty(S.ScriptRuntime.LastError)) Text("运行时状态：" + S.ScriptRuntime.LastError, true);
+                Text("是否允许执行由档案/会话的 Python 开关与对话权限共同决定。", true);
             }
             return Task.CompletedTask;
         }

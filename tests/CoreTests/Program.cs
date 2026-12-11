@@ -19,6 +19,14 @@ namespace Yanshuai.Messages.Tests
     {
         public static int Main(string[] args)
         {
+            if (args != null && args.Length == 2 && string.Equals(args[0], "--verify-python-runtime", StringComparison.Ordinal))
+            {
+                var inspection = PythonRuntimePayload.VerifyRoot(args[1], true);
+                Console.WriteLine(inspection.Message);
+                foreach (var missing in inspection.Missing) Console.WriteLine("  " + missing);
+                return inspection.Ok ? 0 : 1;
+            }
+
             string filter = args != null && args.Length > 0 ? args[0] : null;
 
             RegisterText();
@@ -29,6 +37,7 @@ namespace Yanshuai.Messages.Tests
             WebFetchSecurityTests.Register();
             SkillRuntimeTests.Register();
             MemorySettingsTests.Register();
+            MemoryExtractionIsolationTests.Register();
             ConversationSettingsTests.Register();
             WorkspaceSearchTests.Register();
             RegisterPrompt();

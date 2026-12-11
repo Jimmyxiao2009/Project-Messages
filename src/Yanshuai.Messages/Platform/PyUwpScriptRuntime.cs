@@ -24,6 +24,8 @@ using System.IO;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using Windows.ApplicationModel;
+using Windows.System;
 using Yanshuai.Messages.Core;
 
 namespace Yanshuai.Messages.Platform
@@ -63,6 +65,7 @@ namespace Yanshuai.Messages.Platform
         private bool _initialized;
         private bool _initFailed;
         private string _initError = "";
+        private string _runtimeInspectionError = "";
         private volatile bool _wedged;              // 上一次执行超时 → 引擎线程回不来了
         private bool _disposed;
         private int _runs;
@@ -111,7 +114,14 @@ namespace Yanshuai.Messages.Platform
         }
 
         /// <summary>上次初始化/执行的错误，供设置页显示。</summary>
-        public string LastError { get { return _initError; } }
+        public string LastError
+        {
+            get
+            {
+                lock (_gate)
+                    return !string.IsNullOrEmpty(_initError) ? _initError : _runtimeInspectionError;
+            }
+        }
 
         /// <summary>脚本文件根目录（用于把相对路径转成绝对路径给 Python）。</summary>
         public void ConfigurePaths(string runtimeRoot, string localSite)
@@ -140,7 +150,7 @@ namespace Yanshuai.Messages.Platform
             {
                 if (_disposed) return ScriptResult.Fail("disposed", "运行时已释放。");
                 if (_initFailed) return ScriptResult.Fail("init", "Python 运行时不可用：" + _initError);
-                if (!RuntimeDllPresent()) return ScriptResult.Fail("runtime_unavailable", "此安装包没有 Python 运行时。");
+                if (!RuntimeDllPresent()) return ScriptResult.Fail("runtime_unavailable", "Python 运行时不可用：" + LastError);
 
                 string workingDirectory;
                 string packageRoot;
@@ -309,15 +319,43 @@ namespace Yanshuai.Messages.Platform
             try
             {
                 var root = _runtimeRoot;
-                if (string.IsNullOrEmpty(root)) return false;
-                var path = System.IO.Path.Combine(root, Dll);
-                if (!System.IO.File.Exists(path)) return false;
-                // 只读 PE 头，避免在 x86/x64 上把 ARM DLL 交给 P/Invoke 后 fail-fast。
-                return NativeLibraryInspector.HasCompatibleMachine(path);
+                if (string.IsNullOrEmpty(root))
+                {
+                    lock (_gate) _runtimeInspectionError = "没有配置 Python 运行时目录。";
+                    return false;
+                }
+                var path = Path.Combine(root, Dll);
+                var inspection = PythonRuntimePayload.InspectRuntimeDll(path, GetHostArchitecture());
+                lock (_gate)
+                {
+                    _runtimeInspectionError = inspection.Message;
+                    if (inspection.IsCompatible) _runtimeInspectionError = "";
+                }
+                return inspection.IsCompatible;
+            }
+            catch (Exception ex)
+            {
+                lock (_gate) _runtimeInspectionError = "检查 Python 运行时失败：" + ex.GetType().Name;
+                return false;
+            }
+        }
+
+        private static NativeHostArchitecture GetHostArchitecture()
+        {
+            try
+            {
+                switch (Package.Current.Id.Architecture)
+                {
+                    case ProcessorArchitecture.X86: return NativeHostArchitecture.X86;
+                    case ProcessorArchitecture.X64: return NativeHostArchitecture.X64;
+                    case ProcessorArchitecture.Arm: return NativeHostArchitecture.Arm32;
+                    case ProcessorArchitecture.Arm64: return NativeHostArchitecture.Arm64;
+                    default: return NativeHostArchitecture.Unknown;
+                }
             }
             catch (Exception)
             {
-                return false;
+                return NativeHostArchitecture.Unknown;
             }
         }
         private bool TryInitialize()
@@ -339,8 +377,9 @@ namespace Yanshuai.Messages.Platform
                 lock (_gate)
                 {
                     _initFailed = true;
-                    _initError = "找不到或架构不兼容 " + Dll + "。PyUwp 运行时目前只提供 ARM 版本，"
-                               + "x86/x64 桌面上本来就没有。";
+                    _initError = string.IsNullOrEmpty(_runtimeInspectionError)
+                        ? "找不到或架构不兼容 " + Dll + "。PyUwp 运行时目前只提供 ARMNT 版本。"
+                        : _runtimeInspectionError;
                 }
                 return false;
             }

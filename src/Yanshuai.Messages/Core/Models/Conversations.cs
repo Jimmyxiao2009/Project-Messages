@@ -241,6 +241,8 @@ namespace Yanshuai.Messages.Core
 
         /// <summary>会话级权限；null 表示使用档案默认。打开详情页不会重置它。</summary>
         [JsonProperty("permissionOverride")] public ToolPermissionLevel? PermissionOverride { get; set; }
+        /// <summary>会话级工具总开关；null 表示跟随档案，false 表示本会话纯对话。</summary>
+        [JsonProperty("toolsEnabledOverride")] public bool? ToolsEnabledOverride { get; set; }
         /// <summary>会话级脚本开关；null 表示跟随档案。</summary>
         [JsonProperty("scriptEnabledOverride")] public bool? ScriptEnabledOverride { get; set; }
         /// <summary>会话禁用的内置工具名。</summary>

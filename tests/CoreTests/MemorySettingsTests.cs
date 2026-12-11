@@ -51,6 +51,29 @@ namespace Yanshuai.Messages.Tests
                 memory.Add("three", MemoryCategory.Fact, 0.7, "", MemoryScope.Profile);
                 Check.EqualInt(2, memory.ProfileCount, "超过上限后保留两条");
             });
+
+            Runner.Add("记忆设置", "全局向量空间不匹配时清除向量但保留文本", delegate
+            {
+                var store = new InMemoryFileStore();
+                var item = new MemoryItem { Id = "m1", Text = "global fact", Scope = MemoryScope.Global };
+                var file = new MemoryFile
+                {
+                    Items = new System.Collections.Generic.List<MemoryItem> { item },
+                    EmbedderId = "old|dims:3",
+                    Dimensions = 3
+                };
+                file.Vectors[item.Id] = new float[] { 1, 2, 3 };
+                AtomicFile.WriteAsync(store, WorkspaceLayout.SharedGlobalMemory, JsonStore.Serialize(file)).GetAwaiter().GetResult();
+
+                var memory = new MemoryService(store, NullLogger.Instance, SystemClock.Instance, new CountingEmbedder());
+                memory.Configure(new MemoryOptions { RagEnabled = true }, true);
+                memory.LoadGlobalAsync(true).GetAwaiter().GetResult();
+                Check.EqualInt(1, memory.GlobalCount, "文本保留");
+                memory.SaveGlobalAsync().GetAwaiter().GetResult();
+                var saved = JsonBridge.Deserialize<MemoryFile>(store.Peek(WorkspaceLayout.SharedGlobalMemory));
+                Check.EqualInt(0, saved.Vectors.Count, "错误维度向量被清除");
+                Check.EqualInt(1, saved.Items.Count, "清除向量不删记忆");
+            });
         }
 
         private static MemoryService NewMemory()

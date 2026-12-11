@@ -37,7 +37,8 @@ namespace Yanshuai.Messages.Core
             "run_python",
             "package_install",
             // Chronos 模块是设备上执行的**原生代码**，与 run_python 同级
-            "run_module"
+            "run_module",
+            "mcp_call"
         };
 
         public static bool IsSensitive(string toolName)
@@ -250,12 +251,30 @@ namespace Yanshuai.Messages.Core
         /// 生成权限键。形如 write_file:notes.md —— 同一文件再次写入不再问，
         /// 但换成另一个文件还是要问。粒度比"整个工具永久放行"细，比"每次都问"省事。
         /// </summary>
-        public static string BuildKey(string toolName, string argumentJson)
+        public static string BuildKey(string toolName, string argumentJson, ToolContext context = null)
         {
             string detail = "";
 
             switch (toolName)
             {
+                case "mcp_call":
+                    string serverName = ToolArguments.GetString(argumentJson, "server", "");
+                    string mcpToolName = ToolArguments.GetString(argumentJson, "tool", "");
+                    string serverId = serverName;
+                    if (context != null && context.McpServers != null && !string.IsNullOrEmpty(serverName))
+                    {
+                        foreach (var server in context.McpServers)
+                        {
+                            if (server != null && string.Equals(server.Name, serverName, StringComparison.OrdinalIgnoreCase))
+                            {
+                                serverId = server.Id;
+                                break;
+                            }
+                        }
+                    }
+                    string mcpArguments = ToolArguments.GetString(argumentJson, "arguments", "{}");
+                    return "mcp_call:" + Uri.EscapeDataString(serverId) + ":" +
+                        Uri.EscapeDataString(mcpToolName) + ":" + TextUtil.Sha256Hex(mcpArguments ?? "");
                 case "write_file":
                     detail = ToolArguments.GetString(argumentJson, "path",
                              ToolArguments.GetString(argumentJson, "file", ""));
@@ -340,6 +359,17 @@ namespace Yanshuai.Messages.Core
                     request.Detail = "图片内容会被发送给模型服务，请确认这个服务可信任。";
                     request.Fields.Add(new KeyValuePair<string, string>("路径",
                         ToolArguments.GetString(argumentJson, "path", "")));
+                    break;
+
+                case "mcp_call":
+                    request.Title = "允许调用 MCP 工具";
+                    request.Detail = "MCP 工具可能读取或修改远端数据，请确认服务器、工具和参数后继续。";
+                    request.Fields.Add(new KeyValuePair<string, string>("服务器",
+                        ToolArguments.GetString(argumentJson, "server", "(未指定)")));
+                    request.Fields.Add(new KeyValuePair<string, string>("工具",
+                        ToolArguments.GetString(argumentJson, "tool", "(未指定)")));
+                    request.Fields.Add(new KeyValuePair<string, string>("参数",
+                        TextUtil.Truncate(TextUtil.Normalize(ToolArguments.GetString(argumentJson, "arguments", "{}")), 500)));
                     break;
 
                 default:

@@ -268,6 +268,25 @@ namespace Yanshuai.Messages.Tests
                 Check.Contains(toolMessage.Content, "拒绝", "回给模型的是拒绝说明");
             });
 
+            Runner.Add("Agent", "旧 MCP 入口被拒绝时不发出网络请求", delegate
+            {
+                var provider = new FakeChatProvider();
+                provider.Responses.Enqueue(ToolCall("c1", "mcp_call", "{\"server\":\"Server\",\"tool\":\"echo\",\"arguments\":\"{}\"}"));
+                provider.Responses.Enqueue(new ChatResult { Ok = true, Content = "已取消" });
+                var ui = new FakeInteraction { ApproveResult = false };
+                var request = MakeRequest(provider, new List<ITool> { new McpTool() }, new AgentObserver());
+                request.Interaction = ui;
+                var http = new FakeHttpTransport();
+                request.Tools.Http = http;
+                request.Tools.McpServers.Add(new McpServerConfig { Id = "srv-1", Name = "Server", Url = "https://example.test/mcp" });
+
+                new AgentRunner(NullLogger.Instance).RunAsync(request, CancellationToken.None).Wait();
+
+                Check.EqualInt(1, ui.ConfirmCalls, "旧入口也必须审批");
+                Check.EqualInt(0, http.Requests.Count, "拒绝前不能接触 MCP 服务");
+                Check.True(request.Conversation.Messages[2].Failed, "拒绝结果回给模型");
+            });
+
             Runner.Add("Agent", "批准后敏感工具真正执行", delegate
             {
                 var provider = new FakeChatProvider();

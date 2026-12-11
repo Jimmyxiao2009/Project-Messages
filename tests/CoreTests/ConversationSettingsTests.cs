@@ -38,6 +38,37 @@ namespace Yanshuai.Messages.Tests
                 Check.EqualInt(0, tools.Count, "脚本关闭且 get_time 被禁用");
             });
 
+            Runner.Add("会话设置", "会话工具总开关可覆盖档案并参与真实请求", delegate
+            {
+                var profile = new Profile();
+                profile.Repair();
+                profile.Tools.ToolsEnabled = false;
+                profile.Tools.Enabled = new List<string> { "get_time" };
+                var conversation = new Conversation { ToolsEnabledOverride = true };
+                Check.EqualInt(1, ToolRegistry.CreateDefault().Resolve(profile, conversation).Count, "会话可打开档案已关闭的工具");
+                conversation.ToolsEnabledOverride = false;
+                profile.Tools.ToolsEnabled = true;
+                Check.EqualInt(0, ToolRegistry.CreateDefault().Resolve(profile, conversation).Count, "会话可关闭档案已打开的工具");
+
+                var store = new InMemoryFileStore();
+                var workspace = new Workspace(store, new InMemorySecretStore(), NullLogger.Instance, SystemClock.Instance);
+                workspace.InitializeAsync().GetAwaiter().GetResult();
+                var api = new ApiProfile { Model = "test", RequiresApiKey = false };
+                workspace.ApiProfiles.Items.Add(api);
+                workspace.ApiProfiles.DefaultId = api.Id;
+                var p = workspace.CreateProfileAsync("p", null).GetAwaiter().GetResult();
+                p.Tools.ToolsEnabled = true;
+                p.Generation.StreamOutput = false;
+                var http = new FakeHttpTransport { NextBody = "{\"choices\":[{\"message\":{\"content\":\"ok\"}}]}" };
+                var chat = new ChatService(workspace, store, NullLogger.Instance, SystemClock.Instance,
+                    http, null, null, null, ToolRegistry.CreateDefault());
+                chat.OpenProfileAsync(p).GetAwaiter().GetResult();
+                var c = chat.StartConversationAsync("", false).GetAwaiter().GetResult();
+                c.ToolsEnabledOverride = false;
+                chat.SendAsync("hi", null, null, System.Threading.CancellationToken.None).GetAwaiter().GetResult();
+                Check.False(http.Requests[0].Body.Contains("\"tools\""), "真实请求不发送工具定义");
+            });
+
             Runner.Add("会话设置", "新增会话字段旧 JSON 往返不丢", delegate
             {
                 var conversation = new Conversation
@@ -45,6 +76,7 @@ namespace Yanshuai.Messages.Tests
                     ReasoningOverride = "high",
                     PermissionOverride = ToolPermissionLevel.ViewOnly,
                     ScriptEnabledOverride = false,
+                    ToolsEnabledOverride = false,
                     DisabledTools = new List<string> { "get_time" },
                     McpServerIds = new List<string> { "s1" },
                     SkillIds = new List<string> { "sk1" }
@@ -54,6 +86,7 @@ namespace Yanshuai.Messages.Tests
                 Check.Equal("high", copy.ReasoningOverride, "Effort");
                 Check.Equal(ToolPermissionLevel.ViewOnly, copy.PermissionOverride.Value, "权限");
                 Check.Equal(false, copy.ScriptEnabledOverride.Value, "脚本");
+                Check.Equal(false, copy.ToolsEnabledOverride.Value, "工具总开关");
                 Check.EqualInt(1, copy.DisabledTools.Count, "工具");
                 Check.EqualInt(1, copy.McpServerIds.Count, "MCP");
                 Check.EqualInt(1, copy.SkillIds.Count, "Skills");

@@ -40,23 +40,67 @@ namespace Yanshuai.Messages.Tests
                 Check.Contains(payload, "raise SystemExit(124)", "超时退出码");
             });
 
-            Runner.Add("Python 运行时", "PE 架构预检拒绝 x86/x64 并接受 ARM", delegate
+            Runner.Add("Python 运行时", "PE 架构预检按宿主与目标 ABI 精确判定", delegate
             {
                 string path = Path.Combine(Path.GetTempPath(), "pyuwp-pe-" + Guid.NewGuid().ToString("N") + ".dll");
                 try
                 {
                     WritePe(path, 0x8664);
-                    Check.True(!NativeLibraryInspector.HasCompatibleMachine(path), "拒绝 x64");
+                    Check.True(NativeLibraryInspector.HasCompatibleMachine(path, NativeHostArchitecture.X64), "x64 宿主接受 x64");
+                    Check.Equal(NativeLibraryStatus.Incompatible,
+                        NativeLibraryInspector.Inspect(path, NativeHostArchitecture.Arm32).Status, "ARM32 宿主拒绝 x64");
+
                     WritePe(path, 0x014C);
-                    Check.True(!NativeLibraryInspector.HasCompatibleMachine(path), "拒绝 x86");
+                    Check.True(NativeLibraryInspector.HasCompatibleMachine(path, NativeHostArchitecture.X86), "x86 宿主接受 x86");
+                    Check.Equal(NativeLibraryStatus.Incompatible,
+                        NativeLibraryInspector.Inspect(path, NativeHostArchitecture.X64).Status, "x64 宿主拒绝 x86");
+
                     WritePe(path, 0x01C0);
-                    Check.True(NativeLibraryInspector.HasCompatibleMachine(path), "接受 ARM32");
+                    Check.True(NativeLibraryInspector.HasCompatibleMachine(path, NativeHostArchitecture.Arm32), "ARM32 宿主接受普通 ARM32");
+                    Check.Equal(NativeLibraryStatus.Incompatible,
+                        NativeLibraryInspector.Inspect(path, NativeHostArchitecture.Arm32, NativeLibraryInspector.MachineArmNt).Status,
+                        "PyUwp 目标 ABI 拒绝普通 ARM32");
+
+                    WritePe(path, 0x01C4);
+                    Check.True(NativeLibraryInspector.HasCompatibleMachine(path, NativeHostArchitecture.Arm32), "ARM32 宿主接受 ARMNT");
+                    Check.True(NativeLibraryInspector.HasCompatibleMachine(path, NativeHostArchitecture.Arm32,
+                        NativeLibraryInspector.MachineArmNt), "PyUwp 接受 ARMNT");
+                    Check.Equal(NativeLibraryStatus.Incompatible,
+                        NativeLibraryInspector.Inspect(path, NativeHostArchitecture.X64, NativeLibraryInspector.MachineArmNt).Status,
+                        "ARMNT 不能绕过宿主架构检查");
+
                     WritePe(path, 0xAA64);
-                    Check.True(NativeLibraryInspector.HasCompatibleMachine(path), "接受 ARM64");
+                    Check.True(NativeLibraryInspector.HasCompatibleMachine(path, NativeHostArchitecture.Arm64), "ARM64 宿主接受 ARM64");
+                    Check.Equal(NativeLibraryStatus.Incompatible,
+                        NativeLibraryInspector.Inspect(path, NativeHostArchitecture.Arm32).Status, "ARM32 宿主拒绝 ARM64");
+
                     File.WriteAllText(path, "not a pe");
-                    Check.True(!NativeLibraryInspector.HasCompatibleMachine(path), "拒绝坏文件");
+                    Check.Equal(NativeLibraryStatus.Invalid,
+                        NativeLibraryInspector.Inspect(path, NativeHostArchitecture.Arm32).Status, "坏文件单独分类");
+                    File.Delete(path);
+                    Check.Equal(NativeLibraryStatus.Missing,
+                        NativeLibraryInspector.Inspect(path, NativeHostArchitecture.Arm32).Status, "缺文件单独分类");
                 }
                 finally { if (File.Exists(path)) File.Delete(path); }
+            });
+
+            Runner.Add("Python 运行时", "共享载荷校验拒绝缺失目录与错误 ABI", delegate
+            {
+                string root = Path.Combine(Path.GetTempPath(), "pyuwp-root-" + Guid.NewGuid().ToString("N"));
+                try
+                {
+                    var missing = PythonRuntimePayload.VerifyRoot(root, false);
+                    Check.True(!missing.Ok, "缺失目录不可用");
+                    Directory.CreateDirectory(root);
+                    WritePe(Path.Combine(root, "python-uwp.dll"), 0x01C4);
+                    WritePe(Path.Combine(root, "z.dll"), 0x8664);
+                    var mismatch = PythonRuntimePayload.VerifyRoot(root, false);
+                    Check.True(!mismatch.Ok, "错误依赖 ABI 不可用");
+                    Check.EqualInt(1, mismatch.Missing.Count, "只报告不兼容的 z.dll");
+                    WritePe(Path.Combine(root, "z.dll"), 0x01C4);
+                    Check.True(PythonRuntimePayload.VerifyRoot(root, false).Ok, "ARMNT 载荷可通过共享规则");
+                }
+                finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
             });
         }
 

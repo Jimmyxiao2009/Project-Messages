@@ -35,6 +35,7 @@ namespace Yanshuai.Messages.Core
         private readonly IEmbedder _embedder;
         private readonly IUserInteraction _interaction;
         private readonly AgentRunner _runner;
+        private readonly SemaphoreSlim _memoryExtractionGate = new SemaphoreSlim(1, 1);
 
         public ChatService(
             Workspace workspace,
@@ -118,6 +119,10 @@ namespace Yanshuai.Messages.Core
 
         /// <summary>会话级用量日志。为空则不记录。</summary>
         public TokenTechLog TechLog { get; set; }
+
+        private Task _memoryExtractionTask = Task.CompletedTask;
+        /// <summary>最近一次后台记忆抽取任务，供诊断与测试等待；UI 不需要阻塞它。</summary>
+        public Task PendingMemoryExtraction { get { return _memoryExtractionTask; } }
 
         /// <summary>当前会话已进行的用户轮次，供用量日志编号。</summary>
         public int TurnCounter { get; private set; }
@@ -367,11 +372,11 @@ namespace Yanshuai.Messages.Core
             // 5.5) 用量日志。写失败不能影响对话本身，所以 TokenTechLog 内部自己吞异常。
             await RecordTechLogAsync(result, startedAt, effectiveApi, compressed, savedTokens, CancellationToken.None).ConfigureAwait(false);
 
-            // 6) 记忆抽取（按轮数节流）
-            if (Profile.Memory.Enabled && result.Outcome == AgentOutcome.Completed)
-            {
-                var ignored = ObserveMemoryExtractionAsync();
-            }
+            // 6) 记忆抽取（按轮数节流）。先冻结档案、会话、模型与输入快照，
+            // 后台请求返回时即使已经切换档案也不会写到当前页面。
+            var memorySnapshot = CaptureMemoryExtractionSnapshot();
+            if (result.Outcome == AgentOutcome.Completed && memorySnapshot != null && ShouldExtractMemory(memorySnapshot))
+                _memoryExtractionTask = ObserveMemoryExtractionAsync(memorySnapshot);
 
             return result;
         }
@@ -546,7 +551,7 @@ namespace Yanshuai.Messages.Core
                 Conversation = Conversation,
                 Library = _workspace.Library,
                 User = _workspace.ResolveUserPersona(Profile),
-                ToolsEnabled = Profile.Tools.ToolsEnabled,
+                ToolsEnabled = ToolRegistry.ResolveToolsEnabled(Profile, Conversation),
                 AvailableSkills = _workspace.ResolveSkills(Profile, Conversation),
                 GroupBlock = BuildGroupBlock(userMessage != null ? userMessage.Content : ""),
                 RegexRules = _workspace.Settings.RegexRules,
@@ -704,7 +709,7 @@ namespace Yanshuai.Messages.Core
         {
             var scoped = Registry.CreateScope();
             tools = Registry.Resolve(Profile, conversation);
-            if (Profile == null || !Profile.Tools.ToolsEnabled || toolContext.McpServers == null) return scoped;
+            if (Profile == null || !ToolRegistry.ResolveToolsEnabled(Profile, conversation) || toolContext.McpServers == null) return scoped;
             foreach (var server in toolContext.McpServers)
             {
                 if (!server.Enabled || server.Tools == null) continue;
@@ -751,7 +756,7 @@ namespace Yanshuai.Messages.Core
                 Conversation = childConversation,
                 Library = _workspace.Library,
                 User = parent != null ? parent.User : null,
-                ToolsEnabled = Profile.Tools.ToolsEnabled,
+                ToolsEnabled = ToolRegistry.ResolveToolsEnabled(Profile, Conversation),
                 AvailableSkills = _workspace.ResolveSkills(Profile, Conversation),
                 GroupBlock = "",
                 RegexRules = _workspace.Settings.RegexRules,
@@ -905,10 +910,17 @@ namespace Yanshuai.Messages.Core
 
         private async Task<string> CompleteTextAsync(string prompt, int maxTokens, double temperature, CancellationToken ct)
         {
-            if (string.IsNullOrEmpty(prompt)) return null;
             var api = ResolveAssistantApi();
             if (api == null || string.IsNullOrWhiteSpace(api.Model)) return null;
             var apiKey = _workspace.GetApiKey(api);
+            if (api.RequiresApiKey && string.IsNullOrEmpty(apiKey)) return null;
+            return await CompleteTextAsync(prompt, maxTokens, temperature, api, apiKey, ct).ConfigureAwait(false);
+        }
+
+        private async Task<string> CompleteTextAsync(
+            string prompt, int maxTokens, double temperature, ApiProfile api, string apiKey, CancellationToken ct)
+        {
+            if (string.IsNullOrEmpty(prompt) || api == null || string.IsNullOrWhiteSpace(api.Model)) return null;
             if (api.RequiresApiKey && string.IsNullOrEmpty(apiKey)) return null;
 
             var provider = ProviderFactory.Create(api, _http, _log);
@@ -927,8 +939,9 @@ namespace Yanshuai.Messages.Core
             {
                 throw;
             }
-            catch (Exception)
+            catch (Exception ex)
             {
+                if (_log != null) _log.Log(LogLevel.Warning, "assistant", "副手请求失败：" + ex.GetType().Name);
                 return null;
             }
         }
@@ -987,12 +1000,77 @@ namespace Yanshuai.Messages.Core
             return outcome;
         }
 
+        private sealed class MemoryExtractionSnapshot
+        {
+            public string ProfileId;
+            public string ProfileSlug;
+            public string ConversationId;
+            public MemoryService Memory;
+            public MemoryOptions Options;
+            public string OptionsJson;
+            public bool UseGlobal;
+            public ApiProfile AssistantApi;
+            public string AssistantApiKey;
+            public List<Message> Recent;
+            public int UserTurns;
+            public string PermissionScope;
+            public ToolPermissionLevel PermissionLevel;
+        }
+
+        private MemoryExtractionSnapshot CaptureMemoryExtractionSnapshot()
+        {
+            if (Profile == null || Conversation == null || Memory == null || !Profile.Memory.Enabled) return null;
+            var assistantApi = ResolveAssistantApi();
+            if (assistantApi == null || string.IsNullOrWhiteSpace(assistantApi.Model)) return null;
+            var assistantKey = _workspace.GetApiKey(assistantApi);
+            if (assistantApi.RequiresApiKey && string.IsNullOrEmpty(assistantKey)) return null;
+
+            var recent = new List<Message>();
+            int start = Math.Max(0, Conversation.Messages.Count - 12);
+            for (int i = start; i < Conversation.Messages.Count; i++)
+            {
+                var message = Conversation.Messages[i];
+                if (message != null) recent.Add(message.Clone());
+            }
+            if (recent.Count == 0) return null;
+
+            int userTurns = 0;
+            foreach (var message in Conversation.Messages)
+                if (message != null && message.Role == MessageRole.User) userTurns++;
+
+            var options = JsonBridge.Clone(Profile.Memory);
+            return new MemoryExtractionSnapshot
+            {
+                ProfileId = Profile.Id,
+                ProfileSlug = Profile.Slug,
+                ConversationId = Conversation.Id,
+                Memory = Memory,
+                Options = options,
+                OptionsJson = JsonStore.Serialize(options),
+                UseGlobal = _workspace.Settings.GlobalMemoryEnabled && Profile.Memory.UseGlobal,
+                AssistantApi = assistantApi.Clone(),
+                AssistantApiKey = assistantKey,
+                Recent = recent,
+                UserTurns = userTurns,
+                PermissionScope = PermissionScope,
+                PermissionLevel = PermissionLevel
+            };
+        }
+
+        private static bool ShouldExtractMemory(MemoryExtractionSnapshot snapshot)
+        {
+            if (snapshot == null || !snapshot.Options.Enabled) return false;
+            int interval = snapshot.Options.MinMessagesForSummary;
+            if (interval <= 0) interval = 10;
+            return snapshot.UserTurns > 0 && snapshot.UserTurns % interval == 0;
+        }
+
         /// <summary>
         /// 到点就抽一次记忆。用轮数取模控制频率，避免每轮都花一次副模型调用。
         /// </summary>
-        private async Task ObserveMemoryExtractionAsync()
+        private async Task ObserveMemoryExtractionAsync(MemoryExtractionSnapshot snapshot)
         {
-            try { await MaybeExtractMemoryAsync(CancellationToken.None).ConfigureAwait(false); }
+            try { await ExtractMemoryAsync(snapshot, CancellationToken.None).ConfigureAwait(false); }
             catch (Exception ex)
             {
                 if (_log != null) _log.Log(LogLevel.Warning, "memory", "后台记忆抽取失败：" + ex.GetType().Name);
@@ -1001,53 +1079,64 @@ namespace Yanshuai.Messages.Core
 
         public async Task<int> MaybeExtractMemoryAsync(CancellationToken ct)
         {
-            if (Profile == null || Conversation == null || Memory == null) return 0;
-            if (!Profile.Memory.Enabled) return 0;
-
-            int interval = Profile.Memory.MinMessagesForSummary;
-            if (interval <= 0) interval = 10;
-
-            int userTurns = 0;
-            foreach (var message in Conversation.Messages)
-            {
-                if (message.Role == MessageRole.User) userTurns++;
-            }
-            if (userTurns == 0 || userTurns % interval != 0) return 0;
-
-            return await ExtractMemoryAsync(ct).ConfigureAwait(false);
+            var snapshot = CaptureMemoryExtractionSnapshot();
+            if (!ShouldExtractMemory(snapshot)) return 0;
+            return await ExtractMemoryAsync(snapshot, ct).ConfigureAwait(false);
         }
 
         public async Task<int> ExtractMemoryAsync(CancellationToken ct)
         {
-            if (Memory == null || Conversation == null) return 0;
+            return await ExtractMemoryAsync(CaptureMemoryExtractionSnapshot(), ct).ConfigureAwait(false);
+        }
 
-            // 取最近若干条
-            var recent = new List<Message>();
-            int start = Math.Max(0, Conversation.Messages.Count - 12);
-            for (int i = start; i < Conversation.Messages.Count; i++) recent.Add(Conversation.Messages[i]);
-            if (recent.Count == 0) return 0;
+        private async Task<int> ExtractMemoryAsync(MemoryExtractionSnapshot snapshot, CancellationToken ct)
+        {
+            if (snapshot == null || snapshot.Memory == null || snapshot.Recent == null || snapshot.Recent.Count == 0) return 0;
+            await _memoryExtractionGate.WaitAsync(ct).ConfigureAwait(false);
+            try { return await ExtractMemoryCoreAsync(snapshot, ct).ConfigureAwait(false); }
+            finally { _memoryExtractionGate.Release(); }
+        }
 
-            var prompt = MemoryService.BuildExtractionPrompt(recent, 5);
-            var output = await CompleteTextAsync(prompt, 400, ct).ConfigureAwait(false);
+        private async Task<int> ExtractMemoryCoreAsync(MemoryExtractionSnapshot snapshot, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+
+            var prompt = MemoryService.BuildExtractionPrompt(snapshot.Recent, 5);
+            var output = await CompleteTextAsync(prompt, 400, 0,
+                snapshot.AssistantApi, snapshot.AssistantApiKey, ct).ConfigureAwait(false);
             if (string.IsNullOrEmpty(output)) return 0;
 
-            var parsed = MemoryService.ParseExtraction(output, Conversation.Id);
+            var parsed = MemoryService.ParseExtraction(output, snapshot.ConversationId);
             if (parsed.Count == 0) return 0;
+            if (!await MemorySnapshotStillCurrentAsync(snapshot, ct).ConfigureAwait(false)) return 0;
 
             int added = 0;
             foreach (var item in parsed)
             {
-                var scope = _workspace.Settings.GlobalMemoryEnabled && Profile.Memory.UseGlobal ? MemoryScope.Global : MemoryScope.Profile;
-                var stored = Memory.Add(item.Text, item.Category, item.Importance, Conversation.Id, scope);
+                var scope = snapshot.UseGlobal ? MemoryScope.Global : MemoryScope.Profile;
+                var stored = snapshot.Memory.Add(item.Text, item.Category, item.Importance,
+                    snapshot.ConversationId, scope);
                 if (stored != null) added++;
             }
 
             if (added > 0)
             {
-                await Memory.SaveAsync().ConfigureAwait(false);
-                if (_workspace.Settings.GlobalMemoryEnabled && Profile.Memory.UseGlobal) await Memory.SaveGlobalAsync().ConfigureAwait(false);
+                await snapshot.Memory.SaveAsync().ConfigureAwait(false);
+                if (snapshot.UseGlobal) await snapshot.Memory.SaveGlobalAsync().ConfigureAwait(false);
             }
             return added;
+        }
+
+        private async Task<bool> MemorySnapshotStillCurrentAsync(MemoryExtractionSnapshot snapshot, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            var profile = _workspace.FindProfile(snapshot.ProfileId);
+            if (profile == null || !string.Equals(profile.Slug, snapshot.ProfileSlug, StringComparison.Ordinal)) return false;
+            if (!profile.Memory.Enabled || !string.Equals(JsonStore.Serialize(profile.Memory), snapshot.OptionsJson, StringComparison.Ordinal))
+                return false;
+            if (snapshot.UseGlobal != (_workspace.Settings.GlobalMemoryEnabled && profile.Memory.UseGlobal)) return false;
+            var conversation = await _workspace.LoadConversationAsync(snapshot.ProfileSlug, snapshot.ConversationId).ConfigureAwait(false);
+            return conversation != null && string.Equals(conversation.ProfileId, snapshot.ProfileId, StringComparison.Ordinal);
         }
 
         // ═════════════════════════════════════════════════════════════════

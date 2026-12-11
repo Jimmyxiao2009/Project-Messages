@@ -836,6 +836,15 @@ namespace Yanshuai.Messages.Ui
                         break;
                     }
                 }
+
+                var conversation = _services.Chat.Conversation;
+                PanelToolsBox.SelectedIndex = conversation != null && conversation.ToolsEnabledOverride.HasValue
+                    ? (conversation.ToolsEnabledOverride.Value ? 1 : 2) : 0;
+                PanelPythonBox.SelectedIndex = conversation != null && conversation.ScriptEnabledOverride.HasValue
+                    ? (conversation.ScriptEnabledOverride.Value ? 1 : 2) : 0;
+                bool searchDisabled = conversation != null && conversation.DisabledTools != null
+                    && (conversation.DisabledTools.Contains("web_search") || conversation.DisabledTools.Contains("fetch_page"));
+                PanelSearchSwitch.IsOn = !searchDisabled;
             }
             finally { _syncingComposer = false; }
         }
@@ -862,6 +871,85 @@ namespace Yanshuai.Messages.Ui
             conversation.ReasoningOverride = value;
             if (!_services.Chat.IsDraft)
                 await _services.Workspace.SaveConversationAsync(_services.Chat.ProfileSlug, conversation);
+        }
+
+        private async Task SaveComposerConversationAsync()
+        {
+            var conversation = _services.Chat.Conversation;
+            if (conversation != null && !_services.Chat.IsDraft)
+                await _services.Workspace.SaveConversationAsync(_services.Chat.ProfileSlug, conversation);
+        }
+
+        private async void PanelTools_Changed(object sender, SelectionChangedEventArgs e)
+        {
+            var item = PanelToolsBox.SelectedItem as ComboBoxItem;
+            var conversation = _services.Chat.Conversation;
+            if (item == null || conversation == null || _syncingComposer) return;
+            var value = (string)item.Tag;
+            bool? next = value == "on" ? true : (value == "off" ? false : (bool?)null);
+            if (conversation.ToolsEnabledOverride == next) return;
+            conversation.ToolsEnabledOverride = next;
+            await SaveComposerConversationAsync();
+        }
+
+        private async void PanelPython_Changed(object sender, SelectionChangedEventArgs e)
+        {
+            var item = PanelPythonBox.SelectedItem as ComboBoxItem;
+            var conversation = _services.Chat.Conversation;
+            if (item == null || conversation == null || _syncingComposer) return;
+            var value = (string)item.Tag;
+            bool? next = value == "on" ? true : (value == "off" ? false : (bool?)null);
+            if (conversation.ScriptEnabledOverride == next) return;
+            conversation.ScriptEnabledOverride = next;
+            await SaveComposerConversationAsync();
+        }
+
+        private async void PanelSearch_Toggled(object sender, RoutedEventArgs e)
+        {
+            var conversation = _services.Chat.Conversation;
+            if (conversation == null || _syncingComposer) return;
+            if (conversation.DisabledTools == null) conversation.DisabledTools = new List<string>();
+            if (PanelSearchSwitch.IsOn)
+            {
+                conversation.DisabledTools.Remove("web_search");
+                conversation.DisabledTools.Remove("fetch_page");
+            }
+            else
+            {
+                if (!conversation.DisabledTools.Contains("web_search")) conversation.DisabledTools.Add("web_search");
+                if (!conversation.DisabledTools.Contains("fetch_page")) conversation.DisabledTools.Add("fetch_page");
+            }
+            await SaveComposerConversationAsync();
+        }
+
+        private async void PanelPhoto_Click(object sender, RoutedEventArgs e)
+        {
+            ComposerFlyout.Hide();
+            await PickComposerAttachmentAsync(true);
+        }
+
+        private async void PanelFile_Click(object sender, RoutedEventArgs e)
+        {
+            ComposerFlyout.Hide();
+            await PickComposerAttachmentAsync(false);
+        }
+
+        private void PanelMcp_Click(object sender, RoutedEventArgs e)
+        {
+            ComposerFlyout.Hide();
+            OpenDetails<ChatSettingsPage>();
+        }
+
+        private void PanelSkills_Click(object sender, RoutedEventArgs e)
+        {
+            ComposerFlyout.Hide();
+            OpenDetails<ChatSettingsPage>();
+        }
+
+        private void PanelSettings_Click(object sender, RoutedEventArgs e)
+        {
+            ComposerFlyout.Hide();
+            OpenDetails<ChatSettingsPage>();
         }
 
         private void PanelModel_Click(object sender, RoutedEventArgs e)

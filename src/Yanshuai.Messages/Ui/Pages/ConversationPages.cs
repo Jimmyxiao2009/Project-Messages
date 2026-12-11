@@ -85,6 +85,8 @@ namespace Yanshuai.Messages.Ui.Pages
             prompt.IsEnabled = Context.Profile.Prompts.AllowConversationOverride;
 
             Section("扩展（本会话）");
+            string toolsValue = c.ToolsEnabledOverride.HasValue ? (c.ToolsEnabledOverride.Value ? "on" : "off") : "";
+            var tools = Pick("工具总开关", new[,] { { "", "跟随档案" }, { "on", "启用" }, { "off", "禁用" } }, toolsValue);
             string pythonValue = c.ScriptEnabledOverride.HasValue ? (c.ScriptEnabledOverride.Value ? "on" : "off") : "";
             ComboBox pythonBox;
             var python = Pick("Python 运行时", new[,] { { "", "跟随档案" }, { "on", "启用" }, { "off", "禁用" } }, pythonValue, out pythonBox);
@@ -129,6 +131,8 @@ namespace Yanshuai.Messages.Ui.Pages
             Save(async delegate {
                 RequireIdle(); if (c.Title != title.Text.Trim()) c.TitleSource = ""; c.Title = Required(title); c.Pinned = pin.IsOn; c.Archived = archive.IsOn;
                 if (prompt.IsEnabled) c.SystemPromptOverride = prompt.Text;
+                string toolsChoice = tools();
+                c.ToolsEnabledOverride = toolsChoice == "on" ? true : (toolsChoice == "off" ? false : (bool?)null);
                 string pythonChoice = python();
                 c.ScriptEnabledOverride = pythonChoice == "on" ? true : (pythonChoice == "off" ? false : (bool?)null);
                 c.McpServerIds = followMcp.IsOn ? null : mcpChecks.Where(x => x.Value.IsChecked == true).Select(x => x.Key).ToList();

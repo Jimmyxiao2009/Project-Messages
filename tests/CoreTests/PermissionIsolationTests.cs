@@ -52,6 +52,43 @@ namespace Yanshuai.Messages.Tests
             Runner.Add("权限隔离", "MCP 动态工具默认按敏感操作审批", delegate
             {
                 Check.True(SensitiveTools.IsSensitive("mcp__srv__write"), "MCP工具应敏感");
+                Check.True(SensitiveTools.IsSensitive("mcp_call"), "旧 MCP 入口也必须敏感");
+            });
+
+            Runner.Add("权限隔离", "MCP 旧入口权限键使用稳定服务器 ID、工具名与参数哈希", delegate
+            {
+                var context = new ToolContext();
+                context.McpServers.Add(new McpServerConfig { Id = "srv-1", Name = "显示名" });
+                string a = PermissionService.BuildKey("mcp_call", "{\"server\":\"显示名\",\"tool\":\"echo\",\"arguments\":\"{\\\"text\\\":\\\"a\\\"}\"}", context);
+                string renamed = PermissionService.BuildKey("mcp_call", "{\"server\":\"显示名\",\"tool\":\"echo\",\"arguments\":\"{\\\"text\\\":\\\"a\\\"}\"}", context);
+                string otherArgs = PermissionService.BuildKey("mcp_call", "{\"server\":\"显示名\",\"tool\":\"echo\",\"arguments\":\"{\\\"text\\\":\\\"b\\\"}\"}", context);
+                Check.Equal(a, renamed, "同一服务器与参数键稳定");
+                Check.True(a != otherArgs, "参数变化必须重新审批");
+                Check.Contains(a, "srv-1", "使用服务器稳定 ID");
+                var request = PermissionService.BuildRequest("mcp_call", a, "{\"server\":\"显示名\",\"tool\":\"echo\",\"arguments\":\"{}\"}");
+                Check.Equal("允许调用 MCP 工具", request.Title, "审批标题明确");
+                Check.EqualInt(3, request.Fields.Count, "显示服务器、工具与参数");
+            });
+
+            Runner.Add("权限隔离", "MCP 旧入口只读拒绝且工作区档位逐次审批", delegate
+            {
+                var service = new PermissionService(new InMemoryFileStore(), NullLogger.Instance);
+                service.LoadAsync().GetAwaiter().GetResult();
+                var context = new ToolContext();
+                context.McpServers.Add(new McpServerConfig { Id = "srv-1", Name = "Server" });
+                const string args = "{\"server\":\"Server\",\"tool\":\"echo\",\"arguments\":\"{}\"}";
+                string key = PermissionService.BuildKey("mcp_call", args, context);
+                service.GrantAsync(key, "profile:conversation-a").GetAwaiter().GetResult();
+                var denial = service.CheckAsync("mcp_call", key, new ToolPermissionRequest(), null, CancellationToken.None,
+                    ToolPermissionLevel.ViewOnly, "profile:conversation-a").GetAwaiter().GetResult();
+                Check.True(denial != null, "历史授权不能绕过只读");
+                var ui = new ChoiceInteraction();
+                string allowed = service.CheckAsync("mcp_call", key, new ToolPermissionRequest(), ui, CancellationToken.None,
+                    ToolPermissionLevel.WorkspaceWrite, "profile:conversation-a").GetAwaiter().GetResult();
+                Check.True(allowed == null && ui.Calls == 0, "已授权会话直接放行");
+                string other = service.CheckAsync("mcp_call", key, new ToolPermissionRequest(), ui, CancellationToken.None,
+                    ToolPermissionLevel.WorkspaceWrite, "profile:conversation-b").GetAwaiter().GetResult();
+                Check.True(other == null && ui.Calls == 1, "另一会话重新审批");
             });
 
             Runner.Add("权限隔离", "会话权限覆盖不写回档案默认", delegate

@@ -66,39 +66,12 @@ jobs:
           Add-Type -AssemblyName System.IO.Compression.FileSystem
           [System.IO.Compression.ZipFile]::ExtractToDirectory($appx, $runtime)
 
-          function Get-PeMachine([string]$Path) {
-            $fs = [System.IO.File]::OpenRead($Path)
-            try {
-              $br = [System.IO.BinaryReader]::new($fs)
-              $fs.Position = 0x3C
-              $peOffset = $br.ReadInt32()
-              $fs.Position = $peOffset + 4
-              return $br.ReadUInt16()
-            } finally {
-              $fs.Dispose()
-            }
-          }
-
-          foreach ($name in @('python-uwp.dll', 'z.dll')) {
-            $file = Join-Path $runtime $name
-            if (!(Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing $name in AlterGate appx" }
-            $machine = Get-PeMachine $file
-            if ($machine -ne 0x01C4) {
-              throw ("$name is not ARM32 (PE Machine=0x{0:X4})" -f $machine)
-            }
-            Write-Host ("$name present, PE Machine=0x{0:X4}, size=$((Get-Item -LiteralPath $file).Length)" -f $machine)
-          }
+          dotnet run --project tests/CoreTests/CoreTests.csproj -c Release -- --verify-python-runtime $runtime
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
           $lib = Join-Path $runtime 'Lib'
-          if (!(Test-Path -LiteralPath $lib -PathType Container)) { throw 'Missing Lib directory in AlterGate appx' }
-          foreach ($probe in @('os.py', 'encodings\__init__.py', 'importlib\__init__.py')) {
-            if (!(Test-Path -LiteralPath (Join-Path $lib $probe) -PathType Leaf)) {
-              throw "Incomplete Lib directory: missing $probe"
-            }
-          }
           $libFiles = @(Get-ChildItem -LiteralPath $lib -Recurse -File)
           Write-Host "Lib files: $($libFiles.Count), bytes: $(($libFiles | Measure-Object Length -Sum).Sum)"
-          if ($libFiles.Count -lt 1000) { throw "Lib looks incomplete: only $($libFiles.Count) files" }
 
           Add-Content -LiteralPath $env:GITHUB_ENV -Value "PYUWP_RUNTIME_DIR=$runtime"
 
@@ -151,40 +124,13 @@ jobs:
           }
           Add-Content -LiteralPath $env:GITHUB_ENV -Value "PACKAGE_VERSION=$version"
 
-          function Get-PeMachine([string]$Path) {
-            $fs = [System.IO.File]::OpenRead($Path)
-            try {
-              $br = [System.IO.BinaryReader]::new($fs)
-              $fs.Position = 0x3C
-              $peOffset = $br.ReadInt32()
-              $fs.Position = $peOffset + 4
-              return $br.ReadUInt16()
-            } finally {
-              $fs.Dispose()
-            }
-          }
-
-          foreach ($name in @('python-uwp.dll', 'z.dll')) {
-            $file = Join-Path $check $name
-            if (!(Test-Path -LiteralPath $file -PathType Leaf)) { throw "Package is missing $name at the appx root." }
-            $machine = Get-PeMachine $file
-            if ($machine -ne 0x01C4) {
-              throw ("Packaged $name is not ARM32 (PE Machine=0x{0:X4})" -f $machine)
-            }
-            Write-Host ("Packaged $name PE Machine=0x{0:X4}, size=$((Get-Item -LiteralPath $file).Length)" -f $machine)
-          }
+          dotnet run --project tests/CoreTests/CoreTests.csproj -c Release -- --verify-python-runtime $check
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
           $lib = Join-Path $check 'Lib'
-          if (!(Test-Path -LiteralPath $lib -PathType Container)) { throw 'Package is missing the Lib directory at the appx root.' }
-          foreach ($probe in @('os.py', 'encodings\__init__.py', 'importlib\__init__.py')) {
-            if (!(Test-Path -LiteralPath (Join-Path $lib $probe) -PathType Leaf)) {
-              throw "Packaged Lib is incomplete: missing $probe"
-            }
-          }
           $libFiles = @(Get-ChildItem -LiteralPath $lib -Recurse -File)
           $libBytes = ($libFiles | Measure-Object Length -Sum).Sum
           Write-Host "Packaged Lib files: $($libFiles.Count), bytes: $libBytes"
-          if ($libFiles.Count -lt 1000) { throw "Packaged Lib looks incomplete: only $($libFiles.Count) files." }
 
           $runtime = $env:PYUWP_RUNTIME_DIR
           if (!(Test-Path -LiteralPath $runtime -PathType Container)) {

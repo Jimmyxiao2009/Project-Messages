@@ -9,6 +9,7 @@
 // 打分 = 相似度 × 0.8 + 重要性 × 0.2 —— 让"重要但不完全匹配"的记忆也有机会进来。
 
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Text;
@@ -83,6 +84,9 @@ namespace Yanshuai.Messages.Core
 
     public sealed class MemoryService
     {
+        private static readonly ConcurrentDictionary<string, SemaphoreSlim> _fileLocks =
+            new ConcurrentDictionary<string, SemaphoreSlim>(StringComparer.OrdinalIgnoreCase);
+
         private readonly IFileStore _store;
         private readonly ILogger _log;
         private readonly IClock _clock;
@@ -90,6 +94,8 @@ namespace Yanshuai.Messages.Core
 
         private MemoryFile _profile = new MemoryFile();
         private MemoryFile _global = new MemoryFile();
+        private MemoryFile _profileBaseline = new MemoryFile();
+        private MemoryFile _globalBaseline = new MemoryFile();
         private string _profileSlug = "";
 
         private Bm25Index _profileIndex;
@@ -137,6 +143,7 @@ namespace Yanshuai.Messages.Core
 
             if (_profile.Items == null) _profile.Items = new List<MemoryItem>();
             if (_profile.Vectors == null) _profile.Vectors = new Dictionary<string, float[]>();
+            _profileBaseline = JsonBridge.Clone(_profile);
 
             // 换了嵌入模型或维度不符：向量整段作废，文本保留
             if (_embedder != null && _embedder.IsAvailable &&
@@ -163,6 +170,16 @@ namespace Yanshuai.Messages.Core
 
             if (_global.Items == null) _global.Items = new List<MemoryItem>();
             if (_global.Vectors == null) _global.Vectors = new Dictionary<string, float[]>();
+            _globalBaseline = JsonBridge.Clone(_global);
+
+            if (_embedder != null && _embedder.IsAvailable &&
+                (_global.Dimensions != _embedder.Dimensions ||
+                 !string.Equals(_global.EmbedderId, EmbedderId(), StringComparison.Ordinal)))
+            {
+                _global.Vectors.Clear();
+                _global.Dimensions = 0;
+                _vectorIndexDirty = true;
+            }
 
             _globalLoaded = true;
             InvalidateIndexes();
@@ -170,14 +187,168 @@ namespace Yanshuai.Messages.Core
 
         public Task SaveAsync()
         {
-            return AtomicFile.WriteAsync(_store, WorkspaceLayout.MemoryFile(_profileSlug), JsonStore.Serialize(_profile));
+            if (string.IsNullOrEmpty(_profileSlug)) return Task.CompletedTask;
+            return SaveFileAsync(WorkspaceLayout.MemoryFile(_profileSlug), false);
         }
 
-        public async Task SaveGlobalAsync()
+        public Task SaveGlobalAsync()
         {
-            await LoadGlobalAsync(false).ConfigureAwait(false);
-            await AtomicFile.WriteAsync(_store, WorkspaceLayout.SharedGlobalMemory, JsonStore.Serialize(_global))
-                .ConfigureAwait(false);
+            return SaveFileAsync(WorkspaceLayout.SharedGlobalMemory, true);
+        }
+
+        private async Task SaveFileAsync(string path, bool global)
+        {
+            var gate = _fileLocks.GetOrAdd(path, _ => new SemaphoreSlim(1, 1));
+            await gate.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                var latest = await JsonStore.TryReadAsync<MemoryFile>(_store, path, _log).ConfigureAwait(false)
+                    ?? new MemoryFile();
+                RepairFile(latest);
+                var baseline = global ? _globalBaseline : _profileBaseline;
+                var current = global ? _global : _profile;
+                var merged = MergeFile(latest, baseline, current);
+                await AtomicFile.WriteAsync(_store, path, JsonStore.Serialize(merged)).ConfigureAwait(false);
+
+                if (global)
+                {
+                    _global = merged;
+                    _globalBaseline = JsonBridge.Clone(merged);
+                    _globalLoaded = true;
+                }
+                else
+                {
+                    _profile = merged;
+                    _profileBaseline = JsonBridge.Clone(merged);
+                }
+                InvalidateIndexes();
+            }
+            finally
+            {
+                gate.Release();
+            }
+        }
+
+        private static MemoryFile MergeFile(MemoryFile latest, MemoryFile baseline, MemoryFile current)
+        {
+            RepairFile(latest);
+            RepairFile(baseline);
+            RepairFile(current);
+            var result = JsonBridge.Clone(latest);
+            var latestItems = IndexItems(result.Items);
+            var baselineItems = IndexItems(baseline.Items);
+            var currentItems = IndexItems(current.Items);
+
+            // 本地删除：仅删除仍保持基线版本的条目，不能抹掉并发新增/修改。
+            foreach (var pair in baselineItems)
+            {
+                if (currentItems.ContainsKey(pair.Key)) continue;
+                MemoryItem latestItem;
+                if (latestItems.TryGetValue(pair.Key, out latestItem) && SameItem(latestItem, pair.Value))
+                {
+                    result.Items.RemoveAll(x => x != null && x.Id == pair.Key);
+                    latestItems.Remove(pair.Key);
+                }
+            }
+
+            // 本地新增/修改：只在磁盘条目未变化时应用，冲突时保留较新的磁盘版本。
+            foreach (var pair in currentItems)
+            {
+                MemoryItem baselineItem;
+                MemoryItem latestItem;
+                if (!baselineItems.TryGetValue(pair.Key, out baselineItem))
+                {
+                    if (!latestItems.ContainsKey(pair.Key))
+                    {
+                        var duplicate = result.Items.Find(x => x != null &&
+                            string.Equals(x.NormalizedKey, pair.Value.NormalizedKey, StringComparison.Ordinal));
+                        if (duplicate == null)
+                        {
+                            result.Items.Add(JsonBridge.Clone(pair.Value));
+                        }
+                        else
+                        {
+                            if (pair.Value.Importance > duplicate.Importance) duplicate.Importance = pair.Value.Importance;
+                            if (pair.Value.UpdatedAtUtc > duplicate.UpdatedAtUtc) duplicate.UpdatedAtUtc = pair.Value.UpdatedAtUtc;
+                        }
+                    }
+                    continue;
+                }
+                if (SameItem(pair.Value, baselineItem)) continue;
+                if (!latestItems.TryGetValue(pair.Key, out latestItem) || SameItem(latestItem, baselineItem))
+                {
+                    int index = result.Items.FindIndex(x => x != null && x.Id == pair.Key);
+                    if (index >= 0) result.Items[index] = JsonBridge.Clone(pair.Value);
+                    else result.Items.Add(JsonBridge.Clone(pair.Value));
+                }
+            }
+
+            // 向量按条目做三方合并，ResetVectors 只清除仍等于基线的旧向量。
+            foreach (var pair in baseline.Vectors)
+            {
+                float[] currentVector;
+                float[] latestVector;
+                if (!current.Vectors.TryGetValue(pair.Key, out currentVector))
+                {
+                    if (result.Vectors.TryGetValue(pair.Key, out latestVector) && SameVector(latestVector, pair.Value))
+                        result.Vectors.Remove(pair.Key);
+                }
+                else if (currentVector == null)
+                {
+                    if (result.Vectors.TryGetValue(pair.Key, out latestVector) && SameVector(latestVector, pair.Value))
+                        result.Vectors.Remove(pair.Key);
+                }
+                else if (!SameVector(currentVector, pair.Value))
+                {
+                    if (!result.Vectors.TryGetValue(pair.Key, out latestVector) || SameVector(latestVector, pair.Value))
+                        result.Vectors[pair.Key] = (float[])currentVector.Clone();
+                }
+            }
+            foreach (var pair in current.Vectors)
+            {
+                if (pair.Value != null && !baseline.Vectors.ContainsKey(pair.Key) && !result.Vectors.ContainsKey(pair.Key))
+                    result.Vectors[pair.Key] = (float[])pair.Value.Clone();
+            }
+
+            if ((!string.Equals(current.EmbedderId, baseline.EmbedderId, StringComparison.Ordinal)
+                 || current.Dimensions != baseline.Dimensions)
+                && string.Equals(latest.EmbedderId, baseline.EmbedderId, StringComparison.Ordinal)
+                && latest.Dimensions == baseline.Dimensions)
+            {
+                result.EmbedderId = current.EmbedderId;
+                result.Dimensions = current.Dimensions;
+            }
+            return result;
+        }
+
+        private static void RepairFile(MemoryFile file)
+        {
+            if (file.Items == null) file.Items = new List<MemoryItem>();
+            if (file.Vectors == null) file.Vectors = new Dictionary<string, float[]>();
+            file.Items.RemoveAll(x => x == null);
+        }
+
+        private static Dictionary<string, MemoryItem> IndexItems(List<MemoryItem> items)
+        {
+            var map = new Dictionary<string, MemoryItem>(StringComparer.Ordinal);
+            foreach (var item in items)
+                if (item != null && !string.IsNullOrEmpty(item.Id) && !map.ContainsKey(item.Id)) map[item.Id] = item;
+            return map;
+        }
+
+        private static bool SameItem(MemoryItem a, MemoryItem b)
+        {
+            return a != null && b != null && a.Id == b.Id && a.Text == b.Text && a.Category == b.Category
+                && a.Importance == b.Importance && a.Scope == b.Scope && a.CreatedAtUtc == b.CreatedAtUtc
+                && a.UpdatedAtUtc == b.UpdatedAtUtc && a.AccessCount == b.AccessCount
+                && a.SourceConversationId == b.SourceConversationId;
+        }
+
+        private static bool SameVector(float[] a, float[] b)
+        {
+            if (a == null || b == null || a.Length != b.Length) return false;
+            for (int i = 0; i < a.Length; i++) if (a[i] != b[i]) return false;
+            return true;
         }
 
         private void InvalidateIndexes()

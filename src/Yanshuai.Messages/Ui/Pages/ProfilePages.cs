@@ -28,7 +28,7 @@ namespace Yanshuai.Messages.Ui.Pages
             Section("能力");
             Row("模型", p.Api.Model.Length > 0 ? p.Api.Model : "跟随默认对话模型", delegate { Go<ModelPickerPage>("profile"); return Task.CompletedTask; }, "\uE945");
             Row("生成参数", "温度、长度、推理强度", delegate { Go<ProfileEditorPage>("model"); return Task.CompletedTask; }, "\uE9E9");
-            Row("工具 · MCP · 技能", "全部默认启用，权限在对话页「+」调整", delegate { Go<ToolsPage>("profile"); return Task.CompletedTask; }, "\uE90F");
+            Row("工具 · MCP · 技能", "按档案配置默认能力，会话可临时覆盖", delegate { Go<ToolsPage>("profile"); return Task.CompletedTask; }, "\uE90F");
             Row("记忆", p.Memory.Enabled ? "已开启 · 查看、编辑、整理" : "已关闭", delegate { Go<MemoryPage>(); return Task.CompletedTask; }, "\uE81C");
             Row("记忆与检索设置", "抽取频率、全局记忆、向量检索", delegate { Go<ProfileEditorPage>("memory"); return Task.CompletedTask; }, "\uE713");
             Row("世界书 · 注入", "选择提示词资源", delegate { Go<ResourcesPage>("selection"); return Task.CompletedTask; }, "\uE8F1");

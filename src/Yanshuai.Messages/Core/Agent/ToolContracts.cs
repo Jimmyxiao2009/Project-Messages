@@ -159,6 +159,14 @@ namespace Yanshuai.Messages.Core
             get { return _tools.Values; }
         }
 
+        public static bool ResolveToolsEnabled(Profile profile, Conversation conversation = null)
+        {
+            if (profile == null || profile.Tools == null) return false;
+            if (conversation != null && conversation.ToolsEnabledOverride.HasValue)
+                return conversation.ToolsEnabledOverride.Value;
+            return profile.Tools.ToolsEnabled;
+        }
+
         /// <summary>
         /// 按档案的工具开关过滤出本次可用的工具。
         /// ToolsEnabled 为假 → 一个都不用（走纯流式对话）；
@@ -171,7 +179,7 @@ namespace Yanshuai.Messages.Core
         public List<ITool> Resolve(Profile profile, Conversation conversation = null)
         {
             var result = new List<ITool>();
-            if (profile == null || profile.Tools == null || !profile.Tools.ToolsEnabled) return result;
+            if (!ResolveToolsEnabled(profile, conversation)) return result;
 
             var enabled = new HashSet<string>(profile.Tools.Enabled ?? new List<string>(), StringComparer.Ordinal);
             var disabled = conversation != null && conversation.DisabledTools != null

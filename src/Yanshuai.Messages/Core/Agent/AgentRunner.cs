@@ -502,7 +502,7 @@ namespace Yanshuai.Messages.Core
             {
                 try
                 {
-                    var key = PermissionService.BuildKey(call.Name, args);
+                    var key = PermissionService.BuildKey(call.Name, args, request.Tools);
                     var permissionRequest = PermissionService.BuildRequest(call.Name, key, args);
                     var denial = await request.Permissions
                         .CheckAsync(call.Name, key, permissionRequest, request.Interaction, ct,
