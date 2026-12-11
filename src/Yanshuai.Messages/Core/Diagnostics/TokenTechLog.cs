@@ -206,6 +206,7 @@ namespace Yanshuai.Messages.Core
                     summary.SearchHttpRequests += entry.SearchHttpRequests;
                     summary.SearchResults += entry.SearchResults;
                     if (entry.Purpose == "assistant") summary.AssistantCalls += entry.ModelCalls;
+                    if (entry.Purpose == "translation") summary.AssistantCalls += entry.ModelCalls;
                     if (entry.Estimated) summary.EstimatedTurns++;
                     continue;
                 }
@@ -283,7 +284,8 @@ namespace Yanshuai.Messages.Core
                 foreach (var entry in entries)
                 {
                     sb.Append('#').Append(entry.Turn).Append(' ');
-                    if (string.Equals(entry.Purpose, "assistant", StringComparison.OrdinalIgnoreCase))
+                    if (string.Equals(entry.Purpose, "assistant", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(entry.Purpose, "translation", StringComparison.OrdinalIgnoreCase))
                         sb.Append("[副手] ");
                     sb.Append(entry.Model).Append("  ");
                     sb.Append(entry.InputTokens).Append('+').Append(entry.OutputTokens).Append(" token  ");

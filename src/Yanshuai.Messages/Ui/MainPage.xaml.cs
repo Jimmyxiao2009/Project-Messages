@@ -731,6 +731,23 @@ namespace Yanshuai.Messages.Ui
                 return;
             }
 
+            if (result.Usage != null && result.Usage.Total > 0 && !result.FromCache)
+                await _services.TechLog.AppendAsync(_services.Chat.ProfileSlug, conversation.Id, new TechLogEntry
+                {
+                    At = _services.Clock.UtcNow,
+                    Turn = _services.Chat.TurnCounter,
+                    Model = api != null ? api.Model : "",
+                    Provider = api != null ? api.Provider : "",
+                    InputTokens = result.Usage.InputTokens,
+                    OutputTokens = result.Usage.OutputTokens,
+                    CachedTokens = result.Usage.CachedTokens,
+                    Estimated = result.Usage.Estimated,
+                    DurationMs = 0,
+                    ModelCalls = 1,
+                    RequestId = result.RequestId,
+                    Purpose = "translation"
+                }, CancellationToken.None);
+
             await _services.Workspace.SaveConversationAsync(_services.Chat.ProfileSlug, conversation);
 
             // 译文叠加显示，原文不覆盖 —— 用户随时能对照

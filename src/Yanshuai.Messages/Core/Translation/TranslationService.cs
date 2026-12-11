@@ -25,6 +25,8 @@ namespace Yanshuai.Messages.Core
         public string ErrorCode { get; set; } = "";
         public string ErrorMessage { get; set; } = "";
         public bool FromCache { get; set; }
+        public UsageInfo Usage { get; set; }
+        public string RequestId { get; set; } = "";
     }
 
     public sealed class TranslationService
@@ -91,6 +93,7 @@ namespace Yanshuai.Messages.Core
             {
                 Api = api,
                 ApiKey = apiKey,
+                RequestId = "translate-" + Guid.NewGuid().ToString("N"),
                 Temperature = 0.2,
                 Stream = false,
                 Turns = new List<ChatTurn>
@@ -136,7 +139,7 @@ namespace Yanshuai.Messages.Core
                 return Fail("empty", "模型返回了空译文。");
             }
 
-            return new TranslationResult { Ok = true, Text = translated };
+            return new TranslationResult { Ok = true, Text = translated, Usage = completion.Usage, RequestId = request.RequestId };
         }
 
         private static string BuildSystemPrompt(string targetLanguage)
