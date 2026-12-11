@@ -10,6 +10,26 @@ namespace Yanshuai.Messages.Tests
     {
         public static void Register()
         {
+            Runner.Add("搜索 Provider", "每个搜索源密钥独立保存且旧密钥仅作迁移回退", delegate
+            {
+                var store = new InMemoryFileStore();
+                var secrets = new InMemorySecretStore();
+                var workspace = new Workspace(store, secrets, NullLogger.Instance, SystemClock.Instance);
+                workspace.InitializeAsync().GetAwaiter().GetResult();
+                workspace.Settings.Search.Provider = "tavily";
+                workspace.Settings.Search.ApiKey = "legacy";
+                workspace.Settings.Search.SetApiKey("tavily", "tavily-key");
+                workspace.Settings.Search.SetApiKey("searxng", "searx-key");
+                workspace.SaveSettingsAsync().GetAwaiter().GetResult();
+                var raw = store.Peek(Workspace.SharedSettingsPath);
+                Check.False(raw.Contains("tavily-key") && raw.Contains("searx-key"), "设置文件不含密钥");
+                var reloaded = new Workspace(store, secrets, NullLogger.Instance, SystemClock.Instance);
+                reloaded.InitializeAsync().GetAwaiter().GetResult();
+                Check.Equal("tavily-key", reloaded.Settings.Search.GetApiKey("tavily"), "Tavily 独立密钥");
+                Check.Equal("searx-key", reloaded.Settings.Search.GetApiKey("searxng"), "SearXNG 独立密钥");
+                Check.Equal("legacy", reloaded.Settings.Search.GetApiKey("bing"), "旧密钥兼容回退");
+            });
+
             Runner.Add("搜索 Provider", "Tavily 使用 Bearer 认证并发送全部请求选项", delegate
             {
                 var http = new FakeHttpTransport

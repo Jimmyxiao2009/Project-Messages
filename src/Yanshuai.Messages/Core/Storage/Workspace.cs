@@ -68,7 +68,12 @@ namespace Yanshuai.Messages.Core
             Settings = await JsonStore.TryReadAsync<GlobalSettings>(_store, SharedSettingsPath, _log).ConfigureAwait(false)
                        ?? new GlobalSettings();
             Settings.Repair();
-            Settings.Search.ApiKey = _secrets.Get(SearchSecretKey);
+            if (string.IsNullOrEmpty(Settings.Search.ApiKey)) Settings.Search.ApiKey = _secrets.Get(SearchSecretKey);
+            foreach (var provider in new[] { "tavily", "searxng", "bing", "duckduckgo" })
+            {
+                string key = _secrets.Get(SearchSecretPrefix + provider);
+                if (!string.IsNullOrEmpty(key)) Settings.Search.SetApiKey(provider, key);
+            }
 
             ApiProfiles = await JsonStore.TryReadAsync<ApiProfileFile>(_store, WorkspaceLayout.SharedApiProfiles, _log)
                           .ConfigureAwait(false) ?? new ApiProfileFile();
@@ -97,6 +102,7 @@ namespace Yanshuai.Messages.Core
         /// <summary>设置单独放一个文件，方便在档案目录坏掉时仍然能进设置页。</summary>
         public const string SharedSettingsPath = "_settings.json";
         public const string SearchSecretKey = "search.default";
+        private const string SearchSecretPrefix = "search.provider.";
 
         private async Task LoadProfilesAsync()
         {
@@ -141,6 +147,8 @@ namespace Yanshuai.Messages.Core
         {
             Settings.Repair();
             _secrets.Set(SearchSecretKey, Settings.Search.ApiKey ?? "");
+            foreach (var pair in Settings.Search.ProviderApiKeys)
+                _secrets.Set(SearchSecretPrefix + pair.Key, pair.Value ?? "");
             return AtomicFile.WriteAsync(_store, SharedSettingsPath, JsonStore.Serialize(Settings));
         }
 

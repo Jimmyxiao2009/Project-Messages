@@ -15,12 +15,13 @@ namespace Yanshuai.Messages.Core
         public override async Task<SearchResponse> SearchAsync(SearchRequest request, CancellationToken ct)
         {
             var settings = request.Settings ?? new SearchSettings();
+            string apiKey = settings.GetApiKey(Name);
             string baseUrl = settings.GetBaseUrl(Name);
             if (string.IsNullOrWhiteSpace(baseUrl))
                 throw new SearchProviderException("config", "SearXNG 需要服务地址。请在「我的 → 联网搜索」填写。");
             string url = baseUrl.TrimEnd('/') + "/search?q=" + Uri.EscapeDataString(request.Query ?? "") + "&format=json";
             var spec = MakeSpec(settings, url, HttpMethodKind.Get);
-            if (!string.IsNullOrWhiteSpace(settings.ApiKey)) spec.AddHeader("Authorization", "Bearer " + settings.ApiKey.Trim());
+            if (!string.IsNullOrWhiteSpace(apiKey)) spec.AddHeader("Authorization", "Bearer " + apiKey.Trim());
             var response = await _http.SendAsync(spec, ct).ConfigureAwait(false);
             ThrowForStatus(response, "SearXNG");
             var root = ParseObject(response.Body, "SearXNG");

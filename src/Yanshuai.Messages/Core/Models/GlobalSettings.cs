@@ -42,6 +42,23 @@ namespace Yanshuai.Messages.Core
         /// </summary>
         [JsonIgnore] public string ApiKey { get; set; }
 
+        /// <summary>每个搜索源独立的密钥；旧 ApiKey 仅在迁移时回退使用。</summary>
+        [JsonIgnore] public Dictionary<string, string> ProviderApiKeys { get; set; } =
+            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        public string GetApiKey(string provider)
+        {
+            string key;
+            if (ProviderApiKeys != null && ProviderApiKeys.TryGetValue(provider ?? "", out key)
+                && !string.IsNullOrWhiteSpace(key)) return key;
+            return ApiKey ?? "";
+        }
+        public void SetApiKey(string provider, string key)
+        {
+            if (ProviderApiKeys == null) ProviderApiKeys = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            ProviderApiKeys[provider ?? ""] = key ?? "";
+        }
+
         /// <summary>是否允许 fetch_page 抓取任意网页（默认关闭，防误抓与 SSRF）。</summary>
         [JsonProperty("allowFetchPage")] public bool AllowFetchPage { get; set; }
 
@@ -163,6 +180,7 @@ namespace Yanshuai.Messages.Core
             if (DefaultAppearance == null) DefaultAppearance = new AppearanceOptions();
             if (AuthorizedFolders == null) AuthorizedFolders = new List<AuthorizedFolder>();
             if (Search == null) Search = new SearchSettings();
+            if (Search.ProviderApiKeys == null) Search.ProviderApiKeys = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             if (Search.ProviderBaseUrls == null) Search.ProviderBaseUrls = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             if (string.IsNullOrWhiteSpace(Search.Provider)) Search.Provider = "bing";
             Search.Provider = Search.Provider.Trim().ToLowerInvariant();

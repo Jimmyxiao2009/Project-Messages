@@ -13,6 +13,7 @@ namespace Yanshuai.Messages.Ui.Pages
             var source = W.Settings.Search;
             var provider = Choice("搜索源", new[] { "duckduckgo", "bing", "tavily", "searxng" }, source.Provider);
             var url = Field("服务地址（可选）", source.GetBaseUrl(source.Provider));
+            var key = Secret("服务密钥（可选）", source.GetApiKey(source.Provider));
             provider.SelectionChanged += delegate
             {
                 var selected = provider.SelectedItem as string;
@@ -20,9 +21,9 @@ namespace Yanshuai.Messages.Ui.Pages
                 {
                     url.Header = selected + " 服务地址（可选）";
                     url.Text = source.GetBaseUrl(selected);
+                    key.Password = source.GetApiKey(selected);
                 }
             };
-            var key = Secret("服务密钥（可选）", source.ApiKey);
             var count = Field("最多结果条数", source.MaxResults.ToString());
             var depth = Field("每条结果最多字数（0 不限）", source.Depth.ToString());
             var timeout = Field("请求超时秒数", source.TimeoutSeconds.ToString());
@@ -45,6 +46,7 @@ namespace Yanshuai.Messages.Ui.Pages
                 draft.Provider = (string)provider.SelectedItem;
                 draft.SetBaseUrl(draft.Provider, url.Text.Trim());
                 draft.ApiKey = key.Password;
+                draft.SetApiKey(draft.Provider, key.Password);
                 draft.MaxResults = Int(count, 1, 50);
                 draft.Depth = Int(depth, 0, 1000000);
                 draft.TimeoutSeconds = Int(timeout, 1, 120);
@@ -66,6 +68,7 @@ namespace Yanshuai.Messages.Ui.Pages
                 draft.Provider = (string)provider.SelectedItem;
                 draft.SetBaseUrl(draft.Provider, url.Text.Trim());
                 draft.ApiKey = key.Password;
+                draft.SetApiKey(draft.Provider, key.Password);
                 draft.MaxResults = Int(count, 1, 50);
                 draft.Depth = Int(depth, 0, 1000000);
                 draft.TimeoutSeconds = Int(timeout, 1, 120);

@@ -16,7 +16,8 @@ namespace Yanshuai.Messages.Core
         public override async Task<SearchResponse> SearchAsync(SearchRequest request, CancellationToken ct)
         {
             var settings = request.Settings ?? new SearchSettings();
-            if (string.IsNullOrWhiteSpace(settings.ApiKey))
+            string apiKey = settings.GetApiKey(Name);
+            if (string.IsNullOrWhiteSpace(apiKey))
                 throw new SearchProviderException("auth", "Tavily 需要 API Key。请在「我的 → 联网搜索」填写。");
             string url = string.IsNullOrWhiteSpace(settings.GetBaseUrl(Name))
                 ? "https://api.tavily.com/search"
@@ -43,7 +44,7 @@ namespace Yanshuai.Messages.Core
 
             var spec = MakeSpec(settings, url, HttpMethodKind.Post);
             spec.Body = body.ToString(Formatting.None);
-            spec.AddHeader("Authorization", "Bearer " + settings.ApiKey.Trim());
+            spec.AddHeader("Authorization", "Bearer " + apiKey.Trim());
             spec.AddHeader("Content-Type", "application/json");
             var response = await _http.SendAsync(spec, ct).ConfigureAwait(false);
             ThrowForStatus(response, "Tavily");
