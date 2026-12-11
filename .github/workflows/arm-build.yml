@@ -2,7 +2,7 @@ name: ARM32 UWP build and release
 
 on:
   push:
-    branches: [codex/yanshuai-arm-build-check-20261127]
+    branches: [codex/yanshuai-arm-build-check-20261127, fix/quality-audit-20261211]
     tags: ['v*-*']
   workflow_dispatch:
 
