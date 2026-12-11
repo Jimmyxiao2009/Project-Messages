@@ -261,6 +261,8 @@ namespace Yanshuai.Messages.Ui
         public string BracketColor { get { return Appearance.BracketColor; } }
         public Brush UserBrush { get { var color = ThemeHelper.ParseHex(Appearance.UserBubbleColor); return color.A > 0 ? new SolidColorBrush(color) : ConversationVm.Brush("AccentBrush"); } }
         public Brush UserForeground { get { var color = ThemeHelper.ParseHex(Appearance.UserBubbleColor); return color.A > 0 ? new SolidColorBrush(ThemeHelper.ContrastForeground(color)) : ConversationVm.Brush("OnAccentBrush"); } }
+        public Brush AiBrush { get { var color = ThemeHelper.ParseHex(Appearance.AiBubbleColor); return color.A > 0 ? new SolidColorBrush(color) : new SolidColorBrush(Windows.UI.Colors.Transparent); } }
+        public Brush AiForeground { get { var color = ThemeHelper.ParseHex(Appearance.AiBubbleColor); return color.A > 0 ? new SolidColorBrush(ThemeHelper.ContrastForeground(color)) : ConversationVm.Brush("TextBrush"); } }
 
         public Visibility TextVisibility
         {

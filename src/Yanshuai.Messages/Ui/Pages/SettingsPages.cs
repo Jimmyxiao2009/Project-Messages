@@ -188,13 +188,14 @@ namespace Yanshuai.Messages.Ui.Pages
                 });
                 var opacity = Range("背景不透明度 %", draft.BackgroundOpacity, 0, 100);
                 var user = Field("用户气泡色（留空跟随强调色）", draft.UserBubbleColor);
+                var ai = Field("AI 输出底色（留空透明）", draft.AiBubbleColor);
                 var quote = Field("引用文字色", draft.QuoteColor);
                 var bracket = Field("括号文字色", draft.BracketColor);
                 Save(async delegate {
                     draft.BackgroundType = (string)type.SelectedItem; draft.BackgroundValue = value.Text;
-                    draft.BackgroundOpacity = (int)opacity.Value; draft.UserBubbleColor = user.Text; draft.QuoteColor = quote.Text; draft.BracketColor = bracket.Text;
+                    draft.BackgroundOpacity = (int)opacity.Value; draft.UserBubbleColor = user.Text; draft.AiBubbleColor = ai.Text; draft.QuoteColor = quote.Text; draft.BracketColor = bracket.Text;
                     if (draft.BackgroundType == "solid" && ThemeHelper.ParseHex(value.Text).A == 0) throw new ArgumentException("背景颜色不正确。");
-                    foreach (var color in new[] { user.Text, quote.Text, bracket.Text })
+                    foreach (var color in new[] { user.Text, ai.Text, quote.Text, bracket.Text })
                         if (color.Length > 0 && ThemeHelper.ParseHex(color).A == 0) throw new ArgumentException("请输入 #RRGGBB 色值。");
                     if (conversation) { Context.Conversation.AppearanceOverride = draft; await W.SaveConversationAsync(Context.Profile.Slug, Context.Conversation); }
                     else if (Context.Section == "default") { W.Settings.DefaultAppearance = draft; await W.SaveSettingsAsync(); }
@@ -302,6 +303,15 @@ namespace Yanshuai.Messages.Ui.Pages
             } else if (crash) {
                 var file = await Windows.Storage.ApplicationData.Current.LocalFolder.TryGetItemAsync("crash.log") as Windows.Storage.StorageFile;
                 text = file == null ? "没有崩溃日志。" : await Windows.Storage.FileIO.ReadTextAsync(file);
+                if (file != null)
+                {
+                    var properties = await file.GetBasicPropertiesAsync();
+                    if ((long)properties.Size > W.Settings.LastSeenCrash)
+                    {
+                        W.Settings.LastSeenCrash = (long)properties.Size;
+                        await W.SaveSettingsAsync();
+                    }
+                }
             } else if (modelRequests) {
                 var records = await S.ModelRequests.ReadRecentAsync(100, Lifetime.Token);
                 text = ModelRequestLog.Format(records);
@@ -319,15 +329,25 @@ namespace Yanshuai.Messages.Ui.Pages
     }
     public sealed class AboutPage : DetailPage
     {
-        protected override Task BuildAsync()
+        protected override async Task BuildAsync()
         {
             Title("关于言枢", "我的"); Text("言枢 · 消息");
             var version = Windows.ApplicationModel.Package.Current.Id.Version;
             Text(version.Major + "." + version.Minor + "." + version.Build + "." + version.Revision);
             Text("Windows 10 Mobile / UWP · 人设、工具、记忆和模型服务。");
-            Link<DiagnosticsPage>("诊断日志", "脱敏记录");
+            string diagnosticSubtitle = "脱敏记录";
+            try
+            {
+                var file = await Windows.Storage.ApplicationData.Current.LocalFolder.TryGetItemAsync("crash.log") as Windows.Storage.StorageFile;
+                if (file != null)
+                {
+                    var properties = await file.GetBasicPropertiesAsync();
+                    if ((long)properties.Size > W.Settings.LastSeenCrash) diagnosticSubtitle = "有未查看的崩溃日志";
+                }
+            }
+            catch (Exception) { }
+            Link<DiagnosticsPage>("诊断日志", diagnosticSubtitle);
             Link<ToolDetailsPage>("脚本运行时", "PyUwp 运行状态");
-            return Task.CompletedTask;
         }
     }
 }

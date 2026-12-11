@@ -139,7 +139,9 @@
     <!-- ═══ 时间线：最终输出（无气泡，正文） ═══ -->
     <DataTemplate x:Key="OutputRowTemplate">
       <StackPanel Margin="0,0,0,16">
-        <RichTextBlock ui:MarkdownBlock.Text="{Binding Text}" ui:MarkdownBlock.QuoteColor="{Binding QuoteColor}" ui:MarkdownBlock.BracketColor="{Binding BracketColor}" Foreground="{StaticResource TextBrush}" FontSize="{Binding FontSize}" LineHeight="{Binding LineHeight}" IsTextSelectionEnabled="True" />
+        <Border Background="{Binding AiBrush}">
+          <RichTextBlock ui:MarkdownBlock.Text="{Binding Text}" ui:MarkdownBlock.QuoteColor="{Binding QuoteColor}" ui:MarkdownBlock.BracketColor="{Binding BracketColor}" Foreground="{Binding AiForeground}" FontSize="{Binding FontSize}" LineHeight="{Binding LineHeight}" IsTextSelectionEnabled="True" />
+        </Border>
         <!-- 气泡操作行：复制 / 重试 / 分支。长按菜单仍然保留（更多操作在里面） -->
         <StackPanel Orientation="Horizontal" Margin="0,2,0,0" Visibility="{Binding ActionsVisibility}">
           <Button Style="{StaticResource BareButton}" Content="复制" FontSize="11" Foreground="{StaticResource MidBrush}" Padding="8,2" MinHeight="28" Click="BubbleCopy_Click" />

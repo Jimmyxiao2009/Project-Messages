@@ -487,6 +487,7 @@ namespace Yanshuai.Messages.Tests
                 var profile = new Profile { Name = "工程助理", Slug = "eng" };
                 profile.Persona.Description = "描述内容";
                 profile.Appearance.QuoteColor = "#DCA03C";
+                profile.Appearance.AiBubbleColor = "#223344";
                 profile.Memory.MaxMemories = 123;
 
                 var json = JsonStore.Serialize(profile);
@@ -495,6 +496,7 @@ namespace Yanshuai.Messages.Tests
                 Check.Equal("工程助理", back.Name, "名称");
                 Check.Equal("描述内容", back.Persona.Description, "人设描述");
                 Check.Equal("#DCA03C", back.Appearance.QuoteColor, "引号色");
+                Check.Equal("#223344", back.Appearance.AiBubbleColor, "AI 输出底色");
                 Check.EqualInt(123, back.Memory.MaxMemories, "记忆上限");
             });
 

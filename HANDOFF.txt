@@ -37,6 +37,7 @@ AlterGate 固定发布 https://github.com/MoonlightLabCN/Project-AlterGate/relea
    https://github.com/MoonlightLabCN/Project-AlterGate
 
 其他已确认的功能缺口
+- 2026-12-11 外观与崩溃日志设置闭环（待提交）：补齐 AiBubbleColor 设置入口、保存/校验与 AI 输出底色/对比前景绑定，旧数据默认透明；LastSeenCrash 接入崩溃日志查看标记，关于页提示未查看崩溃。Core 502/502，ARM Release/.NET Native 构建与 APPX 身份/Python 载荷校验通过。真机视觉未验。
 - 2026-12-11 翻译失败请求计量（提交 `9ab579d`）：TranslationService 在 HTTP 失败、空译文与代码块校验失败时保留 request ID、耗时、HTTP 与 token；MainPage 在失败提示前写入 translation 用途日志，不再丢失失败请求用量。Core 502/502，ARM Release/.NET Native 构建与 APPX 身份/Python 载荷校验通过。
 - 2026-12-11 非会话模型请求计量（提交 `371bd03`）：新增 ModelRequestLog，连接测试与结构化输出探测持久化稳定 request ID、用途、模型/Provider/Host、耗时、首字、HTTP、token 与错误码；诊断页可查看最近 100 条，不保存正文或密钥。Core 501/501，ARM Release/.NET Native 构建与 APPX 身份/Python 载荷校验通过。
 - 2026-12-11 挂起/恢复任务生命周期（提交 `55a1e8f`）：App/MainPage 在挂起前取消当前网络轮次与副手任务，禁止挂起期间启动排队轮次，恢复时把未发送队列归还输入框；会话索引新增 Interrupted，启动时把残留 Running 修复为“已中断/需要处理”，不自动重发。Core 499/499，ARM Release/.NET Native 构建与 APPX 身份/Python 载荷校验通过。W10M 真实挂起/恢复与进程终止未验。
