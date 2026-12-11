@@ -341,15 +341,19 @@ jobs:
             Add-Content -LiteralPath $env:GITHUB_ENV -Value "RELEASE_CERT=$cer"
             Add-Content -LiteralPath $env:GITHUB_ENV -Value "SIGNING_THUMBPRINT=$($certificate.Thumbprint)"
 
-            @(
+            $summary = @(
               "### Signed ARM32 release assets",
               "",
               "| Asset | Size | SHA-256 |",
-              "| --- | ---: | --- |",
-              $assets | ForEach-Object { "| $($_.Name) | $($_.Length) | ``$((Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash)`` |" },
-              "",
-              "Signing certificate thumbprint: ``$($certificate.Thumbprint)``"
-            ) | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
+              "| --- | ---: | --- |"
+            )
+            foreach ($asset in $assets) {
+              $hash = (Get-FileHash -LiteralPath $asset.FullName -Algorithm SHA256).Hash
+              $summary += "| $($asset.Name) | $($asset.Length) | ``$hash`` |"
+            }
+            $summary += ""
+            $summary += "Signing certificate thumbprint: ``$($certificate.Thumbprint)``"
+            $summary | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
           } finally {
             if ($certificate) { $certificate.Dispose() }
             Remove-Item -LiteralPath $pfx -Force -ErrorAction SilentlyContinue
