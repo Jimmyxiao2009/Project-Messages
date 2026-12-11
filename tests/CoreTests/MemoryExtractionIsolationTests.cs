@@ -109,6 +109,31 @@ namespace Yanshuai.Messages.Tests
                 Check.EqualInt(1, memory.ProfileCount, "相同文本只保留一条");
                 Check.True(memory.ProfileItems[0].Importance >= 0.8, "保留较高重要性");
             });
+
+            Runner.Add("记忆隔离", "单实例并发添加更新删除保持列表与索引一致", delegate
+            {
+                var memory = new MemoryService(new InMemoryFileStore(), NullLogger.Instance, SystemClock.Instance, null);
+                memory.Configure(new MemoryOptions { RagEnabled = false, MaxMemories = 200 }, false);
+                memory.LoadAsync("p").GetAwaiter().GetResult();
+                var tasks = new Task[40];
+                for (int i = 0; i < tasks.Length; i++)
+                {
+                    int index = i;
+                    tasks[i] = Task.Run(delegate
+                    {
+                        var item = memory.Add("parallel memory " + index, MemoryCategory.Fact, .7, "", MemoryScope.Profile);
+                        memory.Update(item.Id, MemoryScope.Profile, "updated memory " + index, MemoryCategory.Fact, .8);
+                        if (index % 2 == 0) memory.Remove(item.Id, MemoryScope.Profile);
+                        memory.SearchAsync("updated", 5, false, CancellationToken.None).GetAwaiter().GetResult();
+                    });
+                }
+                Task.WaitAll(tasks);
+                Check.EqualInt(20, memory.ProfileCount, "删除与新增均保留");
+                int stale = 0;
+                foreach (var item in memory.ProfileItems)
+                    if (item.Text.StartsWith("parallel", StringComparison.Ordinal)) stale++;
+                Check.EqualInt(0, stale, "更新后的文本可见");
+            });
         }
 
         private static MemoryService LoadMemory(InMemoryFileStore store, string slug)

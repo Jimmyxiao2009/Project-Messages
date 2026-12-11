@@ -117,8 +117,11 @@ namespace Yanshuai.Messages.Core
 
         public void Configure(MemoryOptions options, bool globalEnabled)
         {
-            _options = options ?? new MemoryOptions();
-            _globalEnabled = globalEnabled;
+            lock (_stateGate)
+            {
+                _options = options ?? new MemoryOptions();
+                _globalEnabled = globalEnabled;
+            }
         }
 
         public string ProfileSlug { get { return _profileSlug; } }
@@ -127,7 +130,7 @@ namespace Yanshuai.Messages.Core
 
         public bool HasVectorIndex
         {
-            get { return _embedder != null && _embedder.IsAvailable && !_vectorIndexDirty; }
+            get { lock (_stateGate) return _embedder != null && _embedder.IsAvailable && !_vectorIndexDirty; }
         }
 
         public IReadOnlyList<MemoryItem> ProfileItems { get { lock (_stateGate) return _profile.Items.AsReadOnly(); } }
@@ -386,100 +389,115 @@ namespace Yanshuai.Messages.Core
             var trimmed = text.Trim();
             if (trimmed.Length < 3) return null;                 // 太短的没有信息量
 
-            var file = scope == MemoryScope.Global ? _global : _profile;
-            var key = TextUtil.Normalize(trimmed);
-
-            foreach (var existing in file.Items)
+            lock (_stateGate)
             {
-                if (string.Equals(existing.NormalizedKey, key, StringComparison.Ordinal))
+                var file = scope == MemoryScope.Global ? _global : _profile;
+                var key = TextUtil.Normalize(trimmed);
+
+                foreach (var existing in file.Items)
                 {
-                    if (importance > existing.Importance) existing.Importance = importance;
-                    existing.UpdatedAtUtc = _clock.UtcNow;
-                    return existing;
+                    if (string.Equals(existing.NormalizedKey, key, StringComparison.Ordinal))
+                    {
+                        if (importance > existing.Importance) existing.Importance = importance;
+                        existing.UpdatedAtUtc = _clock.UtcNow;
+                        return existing;
+                    }
                 }
-            }
 
-            int maxItems = _options.MaxMemories > 0 ? _options.MaxMemories : 100;
-            if (file.Items.Count >= maxItems)
-            {
-                int removeAt = 0;
-                double lowest = double.MaxValue;
-                var now = _clock.UtcNow;
-                for (int i = 0; i < file.Items.Count; i++)
+                int maxItems = _options.MaxMemories > 0 ? _options.MaxMemories : 100;
+                if (file.Items.Count >= maxItems)
                 {
-                    var candidate = file.Items[i];
-                    double ageDays = Math.Max(0, (now - candidate.UpdatedAtUtc).TotalDays);
-                    double rank = candidate.Importance - Math.Min(0.2, ageDays * 0.01);
-                    if (rank < lowest) { lowest = rank; removeAt = i; }
+                    int removeAt = 0;
+                    double lowest = double.MaxValue;
+                    var now = _clock.UtcNow;
+                    for (int i = 0; i < file.Items.Count; i++)
+                    {
+                        var candidate = file.Items[i];
+                        double ageDays = Math.Max(0, (now - candidate.UpdatedAtUtc).TotalDays);
+                        double rank = candidate.Importance - Math.Min(0.2, ageDays * 0.01);
+                        if (rank < lowest) { lowest = rank; removeAt = i; }
+                    }
+                    string removedId = file.Items[removeAt].Id;
+                    file.Items.RemoveAt(removeAt);
+                    if (file.Vectors != null) file.Vectors.Remove(removedId);
                 }
-                string removedId = file.Items[removeAt].Id;
-                file.Items.RemoveAt(removeAt);
-                if (file.Vectors != null) file.Vectors.Remove(removedId);
-            }
 
-            var item = new MemoryItem
-            {
-                Id = Guid.NewGuid().ToString("N"),
-                Text = trimmed,
-                Category = category,
-                Importance = Clamp(importance, 0, 1),
-                Scope = scope,
-                CreatedAtUtc = _clock.UtcNow,
-                UpdatedAtUtc = _clock.UtcNow,
-                SourceConversationId = sourceConversationId ?? ""
-            };
-            file.Items.Add(item);
-            InvalidateIndexes();
-            return item;
+                var item = new MemoryItem
+                {
+                    Id = Guid.NewGuid().ToString("N"),
+                    Text = trimmed,
+                    Category = category,
+                    Importance = Clamp(importance, 0, 1),
+                    Scope = scope,
+                    CreatedAtUtc = _clock.UtcNow,
+                    UpdatedAtUtc = _clock.UtcNow,
+                    SourceConversationId = sourceConversationId ?? ""
+                };
+                file.Items.Add(item);
+                InvalidateIndexes();
+                return item;
+            }
         }
 
         public bool Update(string id, MemoryScope scope, string text, MemoryCategory category, double importance)
         {
             if (string.IsNullOrWhiteSpace(text)) throw new ArgumentException("记忆内容不能为空。");
-            var item = Find(id, scope);
-            if (item == null) return false;
-            item.Text = text.Trim();
-            item.Category = category;
-            item.Importance = Math.Max(0, Math.Min(1, importance));
-            item.UpdatedAtUtc = _clock.UtcNow;
-            var file = scope == MemoryScope.Global ? _global : _profile;
-            file.Vectors.Remove(id);
-            InvalidateIndexes();
-            return true;
+            lock (_stateGate)
+            {
+                var item = Find(id, scope);
+                if (item == null) return false;
+                item.Text = text.Trim();
+                item.Category = category;
+                item.Importance = Math.Max(0, Math.Min(1, importance));
+                item.UpdatedAtUtc = _clock.UtcNow;
+                var file = scope == MemoryScope.Global ? _global : _profile;
+                file.Vectors.Remove(id);
+                InvalidateIndexes();
+                return true;
+            }
         }
 
         public void ResetVectors()
         {
-            _profile.Vectors.Clear();
-            _profile.EmbedderId = "";
-            _profile.Dimensions = 0;
-            InvalidateIndexes();
+            lock (_stateGate)
+            {
+                _profile.Vectors.Clear();
+                _profile.EmbedderId = "";
+                _profile.Dimensions = 0;
+                InvalidateIndexes();
+            }
         }
 
         public bool Remove(string id, MemoryScope scope)
         {
-            var file = scope == MemoryScope.Global ? _global : _profile;
-            for (int i = 0; i < file.Items.Count; i++)
+            lock (_stateGate)
             {
-                if (string.Equals(file.Items[i].Id, id, StringComparison.Ordinal))
+                var file = scope == MemoryScope.Global ? _global : _profile;
+                for (int i = 0; i < file.Items.Count; i++)
                 {
-                    file.Items.RemoveAt(i);
-                    file.Vectors.Remove(id);
-                    InvalidateIndexes();
-                    return true;
+                    if (string.Equals(file.Items[i].Id, id, StringComparison.Ordinal))
+                    {
+                        file.Items.RemoveAt(i);
+                        file.Vectors.Remove(id);
+                        InvalidateIndexes();
+                        return true;
+                    }
                 }
+                return false;
             }
-            return false;
         }
 
         public MemoryItem Find(string id, MemoryScope scope)
         {
-            var file = scope == MemoryScope.Global ? _global : _profile;
-            foreach (var item in file.Items)
+            lock (_stateGate)
             {
-                if (string.Equals(item.Id, id, StringComparison.Ordinal)) return item;
+                var file = scope == MemoryScope.Global ? _global : _profile;
+                foreach (var item in file.Items)
+                {
+                    if (string.Equals(item.Id, id, StringComparison.Ordinal)) return item;
+                }
+                return null;
             }
-            return null;
         }
 
         // ── 检索 ─────────────────────────────────────────────────────────
@@ -491,13 +509,15 @@ namespace Yanshuai.Messages.Core
             string query, int topK, bool includeGlobal, CancellationToken ct)
         {
             if (string.IsNullOrWhiteSpace(query)) return new List<MemorySearchHit>();
+            MemoryOptions options;
+            lock (_stateGate) options = JsonBridge.Clone(_options);
             includeGlobal = includeGlobal && _globalEnabled;
             if (includeGlobal) await LoadGlobalAsync(false).ConfigureAwait(false);
-            if (_options.RagTopK > 0) topK = _options.RagTopK;
+            if (options.RagTopK > 0) topK = options.RagTopK;
             if (topK <= 0) topK = 5;
 
             float[] queryVector = null;
-            if (_options.RagEnabled && _embedder != null && _embedder.IsAvailable)
+            if (options.RagEnabled && _embedder != null && _embedder.IsAvailable)
             {
                 try
                 {
@@ -530,7 +550,7 @@ namespace Yanshuai.Messages.Core
             foreach (var hit in merged)
             {
                 hit.Score = hit.Score * 0.8 + hit.Item.Importance * 0.2;
-                if (hit.Score + 0.0001 >= _options.RagMinScore) scored.Add(hit);
+                if (hit.Score + 0.0001 >= options.RagMinScore) scored.Add(hit);
             }
             scored.Sort(delegate (MemorySearchHit a, MemorySearchHit b) { return b.Score.CompareTo(a.Score); });
             if (scored.Count > topK) scored = scored.GetRange(0, topK);
@@ -552,8 +572,11 @@ namespace Yanshuai.Messages.Core
         private List<MemorySearchHit> SearchByVector(float[] queryVector, int limit, bool includeGlobal)
         {
             var hits = new List<MemorySearchHit>();
-            CollectVectorHits(_profile, queryVector, hits);
-            if (includeGlobal) CollectVectorHits(_global, queryVector, hits);
+            lock (_stateGate)
+            {
+                CollectVectorHits(_profile, queryVector, hits);
+                if (includeGlobal) CollectVectorHits(_global, queryVector, hits);
+            }
 
             hits.Sort(delegate (MemorySearchHit a, MemorySearchHit b) { return b.Score.CompareTo(a.Score); });
             if (limit > 0 && hits.Count > limit) hits = hits.GetRange(0, limit);
@@ -577,13 +600,16 @@ namespace Yanshuai.Messages.Core
 
         private List<MemorySearchHit> SearchByKeyword(string query, int limit, bool includeGlobal)
         {
-            if (_profileIndex == null) _profileIndex = BuildIndex(_profile);
-            var raw = _profileIndex.Search(query, limit);
-
-            if (includeGlobal)
+            List<KeyValuePair<string, double>> raw;
+            lock (_stateGate)
             {
-                if (_globalIndex == null) _globalIndex = BuildIndex(_global);
-                raw.AddRange(_globalIndex.Search(query, limit));
+                if (_profileIndex == null) _profileIndex = BuildIndex(_profile);
+                raw = _profileIndex.Search(query, limit);
+                if (includeGlobal)
+                {
+                    if (_globalIndex == null) _globalIndex = BuildIndex(_global);
+                    raw.AddRange(_globalIndex.Search(query, limit));
+                }
             }
 
             var hits = new List<MemorySearchHit>();
@@ -622,15 +648,18 @@ namespace Yanshuai.Messages.Core
 
         private MemoryItem FindById(string id)
         {
-            foreach (var item in _profile.Items)
+            lock (_stateGate)
             {
-                if (string.Equals(item.Id, id, StringComparison.Ordinal)) return item;
+                foreach (var item in _profile.Items)
+                {
+                    if (string.Equals(item.Id, id, StringComparison.Ordinal)) return item;
+                }
+                foreach (var item in _global.Items)
+                {
+                    if (string.Equals(item.Id, id, StringComparison.Ordinal)) return item;
+                }
+                return null;
             }
-            foreach (var item in _global.Items)
-            {
-                if (string.Equals(item.Id, id, StringComparison.Ordinal)) return item;
-            }
-            return null;
         }
 
         /// <summary>余弦相似度。维度不符或全零返回 -1（调用方据此丢弃）。</summary>
@@ -671,10 +700,13 @@ namespace Yanshuai.Messages.Core
             else
             {
                 hits = new List<MemorySearchHit>();
-                foreach (var item in _profile.Items) hits.Add(new MemorySearchHit { Item = item, Score = item.Importance });
-                if (includeGlobal)
+                lock (_stateGate)
                 {
-                    foreach (var item in _global.Items) hits.Add(new MemorySearchHit { Item = item, Score = item.Importance });
+                    foreach (var item in _profile.Items) hits.Add(new MemorySearchHit { Item = item, Score = item.Importance });
+                    if (includeGlobal)
+                    {
+                        foreach (var item in _global.Items) hits.Add(new MemorySearchHit { Item = item, Score = item.Importance });
+                    }
                 }
                 hits.Sort(delegate (MemorySearchHit a, MemorySearchHit b) { return b.Score.CompareTo(a.Score); });
                 if (hits.Count > maxItems) hits = hits.GetRange(0, maxItems);
@@ -712,8 +744,12 @@ namespace Yanshuai.Messages.Core
         {
             var plan = new PrunePlan();
             if (maxItems <= 0) maxItems = 100;
-            var file = scope == MemoryScope.Global ? _global : _profile;
-            var items = file != null && file.Items != null ? file.Items : new List<MemoryItem>();
+            List<MemoryItem> items;
+            lock (_stateGate)
+            {
+                var file = scope == MemoryScope.Global ? _global : _profile;
+                items = file != null && file.Items != null ? file.Items : new List<MemoryItem>();
+            }
 
             int total = items.Count;
             if (total <= maxItems)
@@ -779,7 +815,8 @@ namespace Yanshuai.Messages.Core
             if (staleDays <= 0) staleDays = 30;
             var cutoff = _clock.UtcNow.AddDays(-staleDays);
             var stale = new List<string>();
-            var items = scope == MemoryScope.Global ? _global.Items : _profile.Items;
+            List<MemoryItem> items;
+            lock (_stateGate) items = scope == MemoryScope.Global ? _global.Items : _profile.Items;
 
             foreach (var item in items)
             {
@@ -832,16 +869,23 @@ namespace Yanshuai.Messages.Core
             if (file.Items == null) file.Items = new List<MemoryItem>();
             if (file.Vectors == null) file.Vectors = new Dictionary<string, float[]>();
             int computed = 0;
-            foreach (var item in file.Items)
+            List<MemoryItem> snapshot;
+            lock (_stateGate) snapshot = new List<MemoryItem>(file.Items);
+            foreach (var item in snapshot)
             {
                 ct.ThrowIfCancellationRequested();
-                if (file.Vectors.ContainsKey(item.Id)) continue;
+                bool exists;
+                lock (_stateGate) exists = file.Vectors.ContainsKey(item.Id);
+                if (exists) continue;
                 try
                 {
                     var vector = await _embedder.EmbedAsync(item.Text, ct).ConfigureAwait(false);
                     if (vector != null && vector.Length > 0)
                     {
-                        file.Vectors[item.Id] = vector;
+                        lock (_stateGate)
+                        {
+                            if (file.Items.Exists(x => x.Id == item.Id)) file.Vectors[item.Id] = vector;
+                        }
                         computed++;
                     }
                 }
