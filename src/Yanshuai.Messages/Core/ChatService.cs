@@ -384,7 +384,7 @@ namespace Yanshuai.Messages.Core
             // 5) 落盘
             // 服务端没报用量时（流式响应很常见）用本地估算兜底，
             // 否则列表上的 token 统计在主路径上永远是 0。
-            if (result.Usage.Total == 0 && result.FinalMessage != null)
+            if (result.Usage.Total == 0 && result.FinalMessage != null && result.TokenEstimate == null)
             {
                 EstimateUsage(result);
             }

@@ -375,6 +375,40 @@ namespace Yanshuai.Messages.Tests
                     Check.Equal("tool", turns[i + 1].Role, "工具结果紧跟其后");
                 }
             });
+            Runner.Add("Agent", "请求估算纳入工具 Schema 且系统提示不重复", delegate
+            {
+                var provider = new FakeChatProvider();
+                provider.Responses.Enqueue(new ChatResult { Ok = true, Content = "done" });
+                var request = MakeRequest(provider, new List<ITool> { new EchoTool() }, null);
+                var result = new AgentRunner(NullLogger.Instance).RunAsync(request, CancellationToken.None).GetAwaiter().GetResult();
+                var actual = provider.Requests[0];
+                int expected = TokenEstimator.EstimateChatRequest(actual);
+                Check.EqualInt(expected, result.TokenEstimate.InputTokens, "Agent 使用实际请求结构估算");
+                var withoutTools = new ChatRequest { Turns = actual.Turns, VisionEnabled = actual.VisionEnabled };
+                Check.True(expected > TokenEstimator.EstimateChatRequest(withoutTools), "工具 Schema 计入输入");
+                var systemOnly = new ChatRequest();
+                systemOnly.Turns.Add(ChatTurn.System("system prompt"));
+                Check.EqualInt(TokenEstimator.EstimateMessage("system prompt", ""), TokenEstimator.EstimateChatRequest(systemOnly), "系统提示只计一次");
+            });
+
+            Runner.Add("Agent", "上下文估算纳入工具参数与图片附件", delegate
+            {
+                var baseline = new Conversation();
+                baseline.Messages.Add(new Message { Role = MessageRole.User, Content = "hi" });
+                baseline.Messages.Add(new Message { Role = MessageRole.Assistant, Content = "call" });
+                var withTool = JsonBridge.Clone(baseline);
+                withTool.Messages[1].ToolCalls.Add(new ToolCallRecord
+                {
+                    Id = "c1", Name = "echo", ArgumentsJson = "{\"text\":\"" + new string('x', 200) + "\"}"
+                });
+                Check.True(ContextCompressor.EstimateConversationTokens(withTool, "", 0)
+                    > ContextCompressor.EstimateConversationTokens(baseline, "", 0), "工具参数计入上下文");
+                var withImage = JsonBridge.Clone(baseline);
+                withImage.Messages[0].Attachments.Add(new Attachment { Kind = "image" });
+                Check.EqualInt(TokenEstimator.EstimatedImageTokens,
+                    ContextCompressor.EstimateConversationTokens(withImage, "", 0)
+                    - ContextCompressor.EstimateConversationTokens(baseline, "", 0), "图片按保守固定开销计入");
+            });
         }
 
         // ── 辅助 ─────────────────────────────────────────────────────────

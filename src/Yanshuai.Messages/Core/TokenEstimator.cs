@@ -59,6 +59,87 @@ namespace Yanshuai.Messages.Core
             return Estimate(content) + Estimate(reasoning) + 4;
         }
 
+        /// <summary>图片没有可靠本地 tokenizer 时使用的保守固定开销。</summary>
+        public const int EstimatedImageTokens = 800;
+
+        /// <summary>按实际 ChatRequest 结构估算输入，避免系统提示重复计数并纳入工具 Schema、工具调用与图片。</summary>
+        public static int EstimateChatRequest(ChatRequest request)
+        {
+            if (request == null) return 0;
+            int total = 0;
+            if (request.Turns != null)
+                foreach (var turn in request.Turns)
+                    total += EstimateChatTurn(turn, request.SendReasoningBack, request.VisionEnabled);
+            if (request.Tools != null)
+                foreach (var tool in request.Tools)
+                    total += EstimateToolSchema(tool);
+            return total;
+        }
+
+        private static int EstimateChatTurn(ChatTurn turn, bool sendReasoningBack, bool visionEnabled)
+        {
+            if (turn == null) return 0;
+            int total = 4 + Estimate(turn.Content);
+            bool sendsReasoning = sendReasoningBack
+                || !string.IsNullOrEmpty(turn.ReasoningSignature)
+                || !string.IsNullOrEmpty(turn.ReasoningState);
+            if (sendsReasoning) total += Estimate(turn.Reasoning);
+            total += Estimate(turn.ReasoningSignature) + Estimate(turn.ReasoningState);
+            if (turn.ToolCalls != null)
+                foreach (var call in turn.ToolCalls)
+                {
+                    if (call == null) continue;
+                    total += 8 + Estimate(call.Id) + Estimate(call.Name)
+                        + Estimate(call.ArgumentsJson) + Estimate(call.ThoughtSignature);
+                }
+            if (string.Equals(turn.Role, "tool", StringComparison.OrdinalIgnoreCase))
+                total += Estimate(turn.ToolCallId) + Estimate(turn.ToolName);
+            if (visionEnabled && turn.Images != null)
+                foreach (var image in turn.Images)
+                    if (image != null && !string.IsNullOrEmpty(image.Base64)) total += EstimatedImageTokens;
+            return total;
+        }
+
+        /// <summary>估算会话记录实际进入请求的开销；不把仅用于 UI 的 ResultPreview 算进去。</summary>
+        public static int EstimateMessageRecord(Message message)
+        {
+            if (message == null) return 0;
+            int total = 4 + Estimate(message.Content) + Estimate(message.Reasoning);
+            if (message.ToolCalls != null)
+                foreach (var call in message.ToolCalls)
+                {
+                    if (call == null) continue;
+                    total += 8 + Estimate(call.Id) + Estimate(call.Name)
+                        + Estimate(call.ArgumentsJson) + Estimate(call.ThoughtSignature);
+                }
+            if (message.Role == MessageRole.Tool)
+                total += Estimate(message.ToolCallId);
+            if (message.Attachments != null)
+                foreach (var attachment in message.Attachments)
+                    if (attachment != null && attachment.IsImage) total += EstimatedImageTokens;
+            return total;
+        }
+
+        private static int EstimateToolSchema(ToolSchema tool)
+        {
+            if (tool == null) return 0;
+            int total = 8 + Estimate(tool.Name) + Estimate(tool.Description);
+            if (!string.IsNullOrEmpty(tool.ParametersSchemaJson))
+            {
+                total += Estimate(tool.ParametersSchemaJson);
+                return total;
+            }
+            if (tool.Parameters != null)
+                foreach (var parameter in tool.Parameters)
+                {
+                    if (parameter == null) continue;
+                    total += 4 + Estimate(parameter.Name) + Estimate(parameter.Type) + Estimate(parameter.Description);
+                    if (parameter.Enum != null)
+                        foreach (var value in parameter.Enum) total += Estimate(value);
+                }
+            return total;
+        }
+
         private static bool IsCjk(char ch)
         {
             return (ch >= 0x4E00 && ch <= 0x9FFF)

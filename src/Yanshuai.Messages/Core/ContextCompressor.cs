@@ -49,15 +49,7 @@ namespace Yanshuai.Messages.Core
                 for (int i = startIndex; i < conversation.Messages.Count; i++)
                 {
                     var message = conversation.Messages[i];
-                    total += TokenEstimator.EstimateMessage(message.Content, message.Reasoning);
-                    if (message.Attachments != null)
-                    {
-                        // 图片按固定开销估，不真的去读文件
-                        foreach (var attachment in message.Attachments)
-                        {
-                            if (attachment.IsImage) total += 800;
-                        }
-                    }
+                    total += TokenEstimator.EstimateMessageRecord(message);
                 }
             }
 

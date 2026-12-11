@@ -196,13 +196,11 @@ namespace Yanshuai.Messages.Core
             observer.StateChanged?.Invoke(RunState.Thinking, "正在生成");
 
             var assembled = PromptAssembler.Build(request.PromptContext);
-            int promptTokens = TokenEstimator.Estimate(assembled.SystemPrompt);
-            foreach (var turn in assembled.Turns)
-                promptTokens += TokenEstimator.EstimateMessage(turn.Content, turn.Reasoning);
-            result.TokenEstimate = new UsageInfo { InputTokens = promptTokens, Estimated = true };
             bool stream = request.Profile.Generation.StreamOutput;
             var chat = BuildChatRequest(request, assembled, null, stream);
             chat.RequestId = NewRequestId("chat");
+            int promptTokens = TokenEstimator.EstimateChatRequest(chat);
+            result.TokenEstimate = new UsageInfo { InputTokens = promptTokens, Estimated = true };
 
             var accumulator = new StreamAccumulator();
             UsageInfo streamedUsage = null;
@@ -294,14 +292,6 @@ namespace Yanshuai.Messages.Core
                     return AppendLimit(request, result, "本轮已达累计用量上限。可以继续发送消息。", "");
 
                 var assembled = PromptAssembler.Build(request.PromptContext);
-                int promptTokens = TokenEstimator.Estimate(assembled.SystemPrompt);
-                foreach (var promptTurn in assembled.Turns)
-                    promptTokens += TokenEstimator.EstimateMessage(promptTurn.Content, promptTurn.Reasoning);
-                result.TokenEstimate = new UsageInfo
-                {
-                    InputTokens = promptTokens,
-                    Estimated = true
-                };
 
                 // 工具轮也必须能流式。模型完全可以在"带着工具"的情况下直接回答，
                 // 那时用户依然该看到打字机效果；tool_calls 增量由 provider 的
@@ -311,6 +301,12 @@ namespace Yanshuai.Messages.Core
                 bool stream = request.Profile.Generation.StreamOutput;
                 var chat = BuildChatRequest(request, assembled, schemas, stream);
                 chat.RequestId = NewRequestId("tools");
+                int promptTokens = TokenEstimator.EstimateChatRequest(chat);
+                result.TokenEstimate = new UsageInfo
+                {
+                    InputTokens = promptTokens,
+                    Estimated = true
+                };
 
                 ChatResult response;
                 UsageInfo streamedUsage = null;
@@ -533,6 +529,11 @@ namespace Yanshuai.Messages.Core
             wrapUp.RequestId = NewRequestId("wrapup");
             var instruction = ChatTurn.User("已达到工具轮次上限。请仅根据已有工具结果汇报已完成事项、尚未完成的事项及下一步。");
             wrapUp.Turns.Add(instruction);
+            result.TokenEstimate = new UsageInfo
+            {
+                InputTokens = TokenEstimator.EstimateChatRequest(wrapUp),
+                Estimated = true
+            };
             var summary = await request.Provider.CompleteAsync(wrapUp, ct).ConfigureAwait(false);
             if (summary != null)
             {
