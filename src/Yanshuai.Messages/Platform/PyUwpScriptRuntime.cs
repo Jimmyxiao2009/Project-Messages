@@ -58,6 +58,9 @@ namespace Yanshuai.Messages.Platform
         private readonly BlockingQueue<WorkItem> _queue = new BlockingQueue<WorkItem>();
         private readonly Func<string, string> _pathResolver;
         private readonly ILogger _log;
+        private readonly ScriptRuntimeHistory _history;
+        private readonly List<ScriptExecutionRecord> _memoryHistory = new List<ScriptExecutionRecord>();
+        private readonly object _historyGate = new object();
 
         private Task _engine;
         private readonly object _gate = new object();
@@ -80,9 +83,15 @@ namespace Yanshuai.Messages.Platform
         /// 只有 WinRT 认，Python 的 os.chdir 会直接失败。
         /// </summary>
         public PyUwpScriptRuntime(Func<string, string> pathResolver, ILogger log)
+            : this(pathResolver, log, null)
+        {
+        }
+
+        public PyUwpScriptRuntime(Func<string, string> pathResolver, ILogger log, ScriptRuntimeHistory history)
         {
             _pathResolver = pathResolver;
             _log = log ?? NullLogger.Instance;
+            _history = history;
         }
 
         public string Name { get { return "python-uwp"; } }
@@ -155,6 +164,26 @@ namespace Yanshuai.Messages.Platform
         private readonly SemaphoreSlim _runLock = new SemaphoreSlim(1, 1);
 
         public async Task<ScriptResult> RunAsync(ScriptRequest request, CancellationToken ct)
+        {
+            var startedAt = DateTimeOffset.UtcNow;
+            ScriptResult result = null;
+            try
+            {
+                result = await RunCoreAsync(request, ct).ConfigureAwait(false);
+                return result;
+            }
+            catch (OperationCanceledException)
+            {
+                result = ScriptResult.Fail("cancelled", "脚本执行已取消。");
+                throw;
+            }
+            finally
+            {
+                await RecordHistoryAsync(request, result, startedAt).ConfigureAwait(false);
+            }
+        }
+
+        private async Task<ScriptResult> RunCoreAsync(ScriptRequest request, CancellationToken ct)
         {
             if (request == null || string.IsNullOrWhiteSpace(request.Source))
                 return ScriptResult.Fail("empty_script", "脚本内容为空。");
@@ -231,6 +260,39 @@ namespace Yanshuai.Messages.Platform
                     _runLock.Release();
                 }
             }
+        }
+
+        private async Task RecordHistoryAsync(ScriptRequest request, ScriptResult result, DateTimeOffset startedAt)
+        {
+            var record = ScriptExecutionRecord.From(request, result, startedAt);
+            if (_history != null)
+            {
+                await _history.AppendAsync(record, CancellationToken.None).ConfigureAwait(false);
+                return;
+            }
+            lock (_historyGate)
+            {
+                _memoryHistory.Add(record);
+                if (_memoryHistory.Count > 50) _memoryHistory.RemoveAt(0);
+            }
+        }
+
+        public async Task<IReadOnlyList<ScriptExecutionRecord>> ReadHistoryAsync(int max, CancellationToken ct)
+        {
+            if (_history != null) return await _history.ReadAsync(max, ct).ConfigureAwait(false);
+            lock (_historyGate)
+            {
+                var copy = new List<ScriptExecutionRecord>(_memoryHistory);
+                if (max > 0 && copy.Count > max) copy.RemoveRange(0, copy.Count - max);
+                return copy;
+            }
+        }
+
+        public Task ClearHistoryAsync(CancellationToken ct)
+        {
+            if (_history != null) return _history.ClearAsync(ct);
+            lock (_historyGate) _memoryHistory.Clear();
+            return Task.CompletedTask;
         }
 
         private async Task ReleaseWhenReturnedAsync(WorkItem item, string cancelPath)

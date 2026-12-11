@@ -1,4 +1,6 @@
+using System;
 using System.Threading;
+using System.Threading.Tasks;
 using Yanshuai.Messages.Core;
 
 namespace Yanshuai.Messages.Tests
@@ -40,6 +42,45 @@ namespace Yanshuai.Messages.Tests
                 Check.Contains(system, "SECRET_SKILL_BODY", "replace 内容");
                 Check.NotContains(system, "原始人设", "原人设被替换");
                 Check.Contains(system, "长期记忆", "记忆块保留");
+            });
+
+            Runner.Add("Python 诊断", "执行历史持久化且不保存脚本源码", delegate
+            {
+                var store = new InMemoryFileStore();
+                var history = new ScriptRuntimeHistory(store, NullLogger.Instance);
+                var runtime = new StubScriptRuntime(NoScriptHostBridge.Instance, history);
+                var result = runtime.RunAsync(new ScriptRequest
+                {
+                    Source = "SECRET_SOURCE #stub:echo=hello-history",
+                    TimeoutSeconds = 5
+                }, CancellationToken.None).GetAwaiter().GetResult();
+                Check.True(result.Ok, "脚本成功");
+                var records = runtime.ReadHistoryAsync(10, CancellationToken.None).GetAwaiter().GetResult();
+                Check.EqualInt(1, records.Count, "写入一条历史");
+                Check.Contains(records[0].StdOutPreview, "hello-history", "保留 stdout 预览");
+                Check.True(records[0].SourceLength > 0, "记录源码长度");
+                var persisted = store.ReadTextAsync(ScriptRuntimeHistory.FilePath).GetAwaiter().GetResult();
+                Check.NotContains(persisted, "SECRET_SOURCE", "历史不保存源码");
+            });
+
+            Runner.Add("Python 诊断", "取消执行也留下诊断记录", delegate
+            {
+                var store = new InMemoryFileStore();
+                var history = new ScriptRuntimeHistory(store, NullLogger.Instance);
+                var runtime = new StubScriptRuntime(NoScriptHostBridge.Instance, history);
+                using (var cts = new CancellationTokenSource())
+                {
+                    cts.Cancel();
+                    bool cancelled = false;
+                    try { runtime.RunAsync(new ScriptRequest { Source = "#stub:timeout", TimeoutSeconds = 5 }, cts.Token).GetAwaiter().GetResult(); }
+                    catch (OperationCanceledException) { cancelled = true; }
+                    Check.True(cancelled, "取消继续向上传播");
+                }
+                var records = runtime.ReadHistoryAsync(10, CancellationToken.None).GetAwaiter().GetResult();
+                Check.EqualInt(1, records.Count, "取消也写历史");
+                Check.Equal("cancelled", records[0].ErrorCode, "取消错误码");
+                runtime.ClearHistoryAsync(CancellationToken.None).GetAwaiter().GetResult();
+                Check.EqualInt(0, runtime.ReadHistoryAsync(10, CancellationToken.None).GetAwaiter().GetResult().Count, "清除历史");
             });
         }
 

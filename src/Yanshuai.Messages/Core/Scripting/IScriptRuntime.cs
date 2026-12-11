@@ -119,6 +119,12 @@ namespace Yanshuai.Messages.Core
 
         /// <summary>最近一次运行的只读诊断快照；不包含脚本源码。</summary>
         ScriptRuntimeStatus GetStatus();
+
+        /// <summary>读取最近执行历史；记录只含截断输出预览，不含源码。</summary>
+        Task<IReadOnlyList<ScriptExecutionRecord>> ReadHistoryAsync(int max, CancellationToken ct);
+
+        /// <summary>清除持久化执行历史。</summary>
+        Task ClearHistoryAsync(CancellationToken ct);
     }
 
     /// <summary>宿主桥：脚本可以调用的能力，由宿主实现。</summary>

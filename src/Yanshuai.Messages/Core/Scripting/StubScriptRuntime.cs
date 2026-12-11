@@ -27,12 +27,18 @@ namespace Yanshuai.Messages.Core
     {
         private readonly IScriptHostBridge _bridge;
         private ScriptRuntimeStatus _status = new ScriptRuntimeStatus();
+        private readonly ScriptRuntimeHistory _history;
+        private readonly List<ScriptExecutionRecord> _memoryHistory = new List<ScriptExecutionRecord>();
+        private readonly object _historyGate = new object();
 
         public StubScriptRuntime() : this(NoScriptHostBridge.Instance) { }
 
-        public StubScriptRuntime(IScriptHostBridge bridge)
+        public StubScriptRuntime(IScriptHostBridge bridge) : this(bridge, null) { }
+
+        public StubScriptRuntime(IScriptHostBridge bridge, ScriptRuntimeHistory history)
         {
             _bridge = bridge ?? NoScriptHostBridge.Instance;
+            _history = history;
         }
 
         public string Name { get { return "python-stub"; } }
@@ -58,6 +64,7 @@ namespace Yanshuai.Messages.Core
 
         public async Task<ScriptResult> RunAsync(ScriptRequest request, CancellationToken ct)
         {
+            var startedAt = DateTimeOffset.UtcNow;
             var stopwatch = Stopwatch.StartNew();
             var result = new ScriptResult();
             lock (_status) { _status.Busy = true; _status.Initialized = true; }
@@ -67,6 +74,11 @@ namespace Yanshuai.Messages.Core
                 coreResult = await RunCoreAsync(request, ct).ConfigureAwait(false);
                 result = coreResult;
                 return result;
+            }
+            catch (OperationCanceledException)
+            {
+                result = ScriptResult.Fail("cancelled", "脚本执行已取消。");
+                throw;
             }
             finally
             {
@@ -81,7 +93,41 @@ namespace Yanshuai.Messages.Core
                     _status.LastTimedOut = result.TimedOut;
                     _status.LastRunAtUtc = DateTimeOffset.UtcNow;
                 }
+                await RecordHistoryAsync(request, result, startedAt).ConfigureAwait(false);
             }
+        }
+
+        private async Task RecordHistoryAsync(ScriptRequest request, ScriptResult result, DateTimeOffset startedAt)
+        {
+            var record = ScriptExecutionRecord.From(request, result, startedAt);
+            if (_history != null)
+            {
+                await _history.AppendAsync(record, CancellationToken.None).ConfigureAwait(false);
+                return;
+            }
+            lock (_historyGate)
+            {
+                _memoryHistory.Add(record);
+                if (_memoryHistory.Count > 50) _memoryHistory.RemoveAt(0);
+            }
+        }
+
+        public async Task<IReadOnlyList<ScriptExecutionRecord>> ReadHistoryAsync(int max, CancellationToken ct)
+        {
+            if (_history != null) return await _history.ReadAsync(max, ct).ConfigureAwait(false);
+            lock (_historyGate)
+            {
+                var copy = new List<ScriptExecutionRecord>(_memoryHistory);
+                if (max > 0 && copy.Count > max) copy.RemoveRange(0, copy.Count - max);
+                return copy;
+            }
+        }
+
+        public Task ClearHistoryAsync(CancellationToken ct)
+        {
+            if (_history != null) return _history.ClearAsync(ct);
+            lock (_historyGate) _memoryHistory.Clear();
+            return Task.CompletedTask;
         }
 
         private async Task<ScriptResult> RunCoreAsync(ScriptRequest request, CancellationToken ct)

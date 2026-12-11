@@ -80,7 +80,8 @@ namespace Yanshuai.Messages.Platform
             // 否则 Python 的 os.chdir 会失败。
             services.ScriptRuntime = new PyUwpScriptRuntime(
                 delegate (string relative) { return services.Files.GetNativePath(relative); },
-                services.Log);
+                services.Log,
+                new ScriptRuntimeHistory(services.Files, services.Log));
             // localSite 必须是真实可写目录：传 null 时 PyUwp 的外部导入器
             // （_PyImport_InitExternal）初始化会失败，报
             // "initialization failed: func=_PyImport_InitExternal"。

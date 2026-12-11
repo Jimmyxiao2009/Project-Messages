@@ -342,6 +342,16 @@ namespace Yanshuai.Messages.Tests
             {
                 return new ScriptRuntimeStatus { Initialized = true, CompletedRuns = 1, LastExitCode = "0" };
             }
+
+            public Task<IReadOnlyList<ScriptExecutionRecord>> ReadHistoryAsync(int max, CancellationToken ct)
+            {
+                return Task.FromResult<IReadOnlyList<ScriptExecutionRecord>>(new List<ScriptExecutionRecord>());
+            }
+
+            public Task ClearHistoryAsync(CancellationToken ct)
+            {
+                return Task.CompletedTask;
+            }
         }
     }
 }
