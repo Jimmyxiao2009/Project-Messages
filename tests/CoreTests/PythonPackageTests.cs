@@ -55,9 +55,37 @@ namespace Yanshuai.Messages.Tests
                 packages.InstallAsync("marked_pkg-2.0.0-py3-none-any.whl", wheel, CancellationToken.None).GetAwaiter().GetResult();
                 Check.Equal("2.0.0", store.Peek(PythonWheelStore.Root + "/marked_pkg/.installed"), "安装标记记录版本");
             });
+
+            Runner.Add("Python 包", "读取版本与依赖并报告缺失依赖", delegate
+            {
+                var store = new InMemoryFileStore();
+                var packages = new PythonWheelStore(store);
+                var wheel = BuildWheel("needs_dep", "1.0.0", "needs_dep/__init__.py", "", "Requires-Dist: missing_dep>=2.0\n");
+                var result = packages.InstallWithResultAsync("needs_dep-1.0.0-py3-none-any.whl", wheel, CancellationToken.None).GetAwaiter().GetResult();
+                Check.Equal("1.0.0", result.Package.Version, "版本来自元数据");
+                Check.EqualInt(1, result.Package.Dependencies.Count, "依赖被解析");
+                Check.Equal("missing_dep", result.Package.Dependencies[0].Name, "依赖名");
+                Check.Equal(">=2.0", result.Package.Dependencies[0].Specifier, "依赖约束");
+                Check.True(result.Warnings.Exists(x => x.Contains("缺少依赖 missing_dep")), "缺失依赖明确报告");
+                var listed = packages.ListDetailedAsync().GetAwaiter().GetResult();
+                Check.EqualInt(1, listed[0].Dependencies.Count, "安装列表保留依赖");
+            });
+
+            Runner.Add("Python 包", "依赖版本冲突阻止安装且不留下半成品", delegate
+            {
+                var store = new InMemoryFileStore();
+                var packages = new PythonWheelStore(store);
+                packages.InstallAsync("dep_pkg-1.0.0-py3-none-any.whl", BuildWheel("dep_pkg", "1.0.0", "dep_pkg/__init__.py", ""), CancellationToken.None).GetAwaiter().GetResult();
+                var wheel = BuildWheel("conflict_pkg", "1.0.0", "conflict_pkg/__init__.py", "", "Requires-Dist: dep_pkg>=2.0\n");
+                Check.Throws<InvalidOperationException>(delegate
+                {
+                    packages.InstallAsync("conflict_pkg-1.0.0-py3-none-any.whl", wheel, CancellationToken.None).GetAwaiter().GetResult();
+                }, "冲突被拒绝");
+                Check.EqualInt(1, packages.ListAsync().GetAwaiter().GetResult().Count, "失败包没有落盘");
+            });
         }
 
-        private static byte[] BuildWheel(string packageName, string version, string entryPath, string content)
+        private static byte[] BuildWheel(string packageName, string version, string entryPath, string content, string requiresDist = "")
         {
             using (var output = new MemoryStream())
             {
@@ -65,6 +93,8 @@ namespace Yanshuai.Messages.Tests
                 {
                     var metadata = "Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n";
                     WriteEntry(zip, packageName + "-" + version + ".dist-info/WHEEL", metadata);
+                    WriteEntry(zip, packageName + "-" + version + ".dist-info/METADATA",
+                        "Metadata-Version: 2.1\nName: " + packageName + "\nVersion: " + version + "\n" + requiresDist);
                     WriteEntry(zip, entryPath, content);
                 }
                 return output.ToArray();

@@ -1,5 +1,6 @@
 using System;
 using System.Threading.Tasks;
+using System.Linq;
 using Windows.Storage.Pickers;
 using Windows.UI.Xaml.Controls;
 using Yanshuai.Messages.Core;
@@ -80,23 +81,27 @@ namespace Yanshuai.Messages.Ui.Pages
                 picker.FileTypeFilter.Add(".whl");
                 var file = await picker.PickSingleFileAsync();
                 if (file == null) return;
-                var name = await store.InstallAsync(file.Name, await FilesPage.ReadBytes(file, 32 * 1024 * 1024), Lifetime.Token);
+                var result = await store.InstallWithResultAsync(file.Name, await FilesPage.ReadBytes(file, 32 * 1024 * 1024), Lifetime.Token);
                 await BuildAsync();
-                Status.Text = "已安装 " + name;
+                Status.Text = "已安装 " + result.Package.Name + " " + result.Package.Version;
+                if (result.Warnings.Count > 0) Status.Text += "\n" + string.Join("\n", result.Warnings.ToArray());
             });
 
-            var packages = await store.ListAsync();
+            var packages = await store.ListDetailedAsync();
             if (packages.Count == 0) Text("还没有安装模块。");
             foreach (var package in packages)
             {
-                var name = package;
-                Row(name, "已安装 · 点击可卸载", async delegate
+                var dependencies = package.Dependencies.Count == 0
+                    ? "无声明依赖"
+                    : "依赖：" + string.Join("、", package.Dependencies.Select(d => d.Name + (string.IsNullOrEmpty(d.Specifier) ? "" : " " + d.Specifier)).ToArray());
+                Row(package.Name + (string.IsNullOrEmpty(package.Version) ? "" : " " + package.Version),
+                    package.Source + " · " + dependencies + " · 点击可卸载", async delegate
                 {
                     RequireIdle();
-                    if (!await Confirm("卸载 " + name + "？", "卸载后，此模块将从 Python 的导入目录移除。", "卸载")) return;
-                    await store.UninstallAsync(name, Lifetime.Token);
+                    if (!await Confirm("卸载 " + package.Name + "？", "卸载后，此模块将从 Python 的导入目录移除。", "卸载")) return;
+                    await store.UninstallAsync(package.Name, Lifetime.Token);
                     await BuildAsync();
-                    Status.Text = "已卸载 " + name + "。已导入的模块会在重启应用后清除。";
+                    Status.Text = "已卸载 " + package.Name + "。已导入的模块会在重启应用后清除。";
                 });
             }
         }

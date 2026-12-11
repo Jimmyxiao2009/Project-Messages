@@ -10,7 +10,7 @@ GitHub Actions 工作流 .github/workflows/arm-build.yml 在 Tag 推送时运行
 构建与验证
 本地 .NET 10 用于 Core 测试。
 dotnet run --project tests/CoreTests/CoreTests.csproj -c Release
-在 fix/quality-audit-20261211 上复测为 496/496 通过；发布工作流会在每次 Tag 构建前重新运行全部 Core 回归测试。
+在 fix/quality-audit-20261211 上复测为 498/498 通过；发布工作流会在每次 Tag 构建前重新运行全部 Core 回归测试。
 注意：本机若存在环境变量 Version=V3.6.0.0（或 Ice-Version），MSBuild 会把它当项目版本，NuGet 报 MSB4181，真实原因是 obj/project.assets.json 里的 NU1105；运行前在当前进程执行 Remove-Item Env:Version,Env:Ice-Version 即可，不要改系统环境。
 
 UWP 用 .github/workflows/arm-build.yml 在 GitHub Actions 的 windows-2022 上构建。工作流从固定发布取得 PythonTerminal_0.1.0.1_ARM.appx，校验 SHA-256，提取 python-uwp.dll、z.dll 和完整 Lib 目录，再通过 /p:PyUwpRuntimeDir=<目录> 交给 ARM Release 构建。言枢使用自己的清单和签名配置。
@@ -37,6 +37,7 @@ AlterGate 固定发布 https://github.com/MoonlightLabCN/Project-AlterGate/relea
    https://github.com/MoonlightLabCN/Project-AlterGate
 
 其他已确认的功能缺口
+- 2026-12-11 Python wheel 版本与依赖检查（待提交）：PythonWheelStore 读取 METADATA 版本与 Requires-Dist，列表展示版本/来源/依赖；缺失依赖、条件依赖与直接 URL 依赖明确警告，版本冲突阻止安装并清理半成品。PackagePages 使用详细安装结果与列表。Core 498/498，ARM Release/.NET Native 构建与 APPX 身份/Python 载荷校验通过。常驻控制台与真实 ARM 导入仍未验。
 - 2026-12-11 Gemini 原生嵌入（提交 `59658d6`）：ApiProfile 新增独立 EmbeddingModel 与 Provider 编辑入口；CloudEmbedder 为 Gemini 使用 `:embedContent`、`x-goog-api-key`、content.parts/embedding.values，未配置时默认 text-embedding-004，usageMetadata token 计入嵌入用量，嵌入身份与对话模型分离。Core 496/496，ARM Release/.NET Native 构建与 APPX 身份/Python 载荷校验通过。真实 Gemini 服务未验。
 - 2026-12-11 云 TTS 用量计量（提交 `c0770b9`）：TtsService 记录稳定 request ID、模型/Provider/Host、请求次数、字符数、音频字节、耗时与错误码；MainPage 将云 TTS 写入原会话技术日志。TokenTechLog 新增 TTS 摘要，不伪造聊天 token。Core 495/495，ARM Release/.NET Native 构建与 APPX 身份/Python 载荷校验通过。真实 TTS 服务与账单未验。
 - 2026-12-11 模型原始价格元数据（提交 `c6fcbc0`）：ModelMetadata 新增 ModelPrice，保留币种、单位、输入/输出、缓存读写、推理、请求价、原始 JSON 与观测时间；PriceTier 仅用于排序，未知不伪造免费。模型详情展示原始价格，克隆与覆盖同步保留。Core 495/495，ARM Release/.NET Native 构建与 APPX 身份/Python 载荷校验通过。models.dev 外部目录与真实账单未验。
