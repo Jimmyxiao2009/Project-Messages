@@ -293,6 +293,19 @@ namespace Yanshuai.Messages.Tests
                 Check.Contains(GlobalUsageLog.Format(report), "按日趋势", "趋势展示");
             });
 
+            Runner.Add("用量计量", "用量日志按流读取且不整文件读回", delegate
+            {
+                var store = new InMemoryFileStore();
+                var tech = new TokenTechLog(store, NullLogger.Instance);
+                tech.AppendAsync("p", "c", new TechLogEntry { Purpose = "chat", InputTokens = 1 }, CancellationToken.None).GetAwaiter().GetResult();
+                tech.AppendAsync("p", "c", new TechLogEntry { Purpose = "chat", InputTokens = 2 }, CancellationToken.None).GetAwaiter().GetResult();
+                tech.ReadAsync("p", "c", 1, CancellationToken.None).GetAwaiter().GetResult();
+                tech.SummarizeAsync("p", "c", CancellationToken.None).GetAwaiter().GetResult();
+                new GlobalUsageLog(store, NullLogger.Instance).QueryAsync(new GlobalUsageFilter(), CancellationToken.None).GetAwaiter().GetResult();
+                Check.EqualInt(0, store.ReadTextCount, "不调用整文件文本读取");
+                Check.True(store.OpenReadCount >= 3, "三条读取路径均使用流");
+            });
+
             Runner.Add("用量计量", "每日预算基于本地日志与发送前估算预警和阻止", delegate
             {
                 var now = new DateTimeOffset(2026, 12, 11, 12, 0, 0, TimeSpan.Zero);

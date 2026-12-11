@@ -10,6 +10,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Threading.Tasks;
 using Windows.Storage;
 using Windows.Storage.Streams;
@@ -143,6 +144,12 @@ namespace Yanshuai.Messages.Platform
             var file = await FindFileAsync(relativePath, false).ConfigureAwait(false);
             var properties = await file.GetBasicPropertiesAsync().AsTask().ConfigureAwait(false);
             return properties.DateModified;
+        }
+
+        public async Task<Stream> OpenReadAsync(string relativePath)
+        {
+            var file = await FindFileAsync(relativePath, false).ConfigureAwait(false);
+            return await file.OpenStreamForReadAsync().ConfigureAwait(false);
         }
 
         public async Task<byte[]> ReadBytesAsync(string relativePath)

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 
@@ -45,6 +46,7 @@ namespace Yanshuai.Messages.Core
         }
         public async Task<bool> ExistsAsync(string path){var t=await ResolveAsync(path,false);return await t.Store.ExistsAsync(t.Path);}
         public async Task<string> ReadTextAsync(string path){var t=await ResolveAsync(path,false);return await t.Store.ReadTextAsync(t.Path);}
+        public async Task<Stream> OpenReadAsync(string path){var t=await ResolveAsync(path,false);return await t.Store.OpenReadAsync(t.Path);}
         public async Task<long> GetLengthAsync(string path){var t=await ResolveAsync(path,false);return await t.Store.GetLengthAsync(t.Path);}
         public async Task<DateTimeOffset> GetLastModifiedAsync(string path){var t=await ResolveAsync(path,false);return await t.Store.GetLastModifiedAsync(t.Path);}
         public async Task<byte[]> ReadBytesAsync(string path){var t=await ResolveAsync(path,false);return await t.Store.ReadBytesAsync(t.Path);}

@@ -10,7 +10,7 @@ GitHub Actions 工作流 .github/workflows/arm-build.yml 在 Tag 推送时运行
 构建与验证
 本地 .NET 10 用于 Core 测试。
 dotnet run --project tests/CoreTests/CoreTests.csproj -c Release
-在 fix/quality-audit-20261211 上复测为 507/507 通过；发布工作流会在每次 Tag 构建前重新运行全部 Core 回归测试。
+在 fix/quality-audit-20261211 上复测为 508/508 通过；发布工作流会在每次 Tag 构建前重新运行全部 Core 回归测试。
 注意：本机若存在环境变量 Version=V3.6.0.0（或 Ice-Version），MSBuild 会把它当项目版本，NuGet 报 MSB4181，真实原因是 obj/project.assets.json 里的 NU1105；运行前在当前进程执行 Remove-Item Env:Version,Env:Ice-Version 即可，不要改系统环境。
 
 UWP 用 .github/workflows/arm-build.yml 在 GitHub Actions 的 windows-2022 上构建。工作流从固定发布取得 PythonTerminal_0.1.0.1_ARM.appx，校验 SHA-256，提取 python-uwp.dll、z.dll 和完整 Lib 目录，再通过 /p:PyUwpRuntimeDir=<目录> 交给 ARM Release 构建。言枢使用自己的清单和签名配置。
@@ -37,6 +37,7 @@ AlterGate 固定发布 https://github.com/MoonlightLabCN/Project-AlterGate/relea
    https://github.com/MoonlightLabCN/Project-AlterGate
 
 其他已确认的功能缺口
+- 2026-12-11 用量日志低内存读取（待提交）：IFileStore 新增只读流，UWP/内存/桌面/挂载实现同步；TokenTechLog 最近读取与汇总、GlobalUsageLog 跨文件聚合改为 StreamReader 按行处理，最近 N 条使用有界队列，坏行仍逐行跳过；测试确认三条路径不调用整文件 ReadTextAsync。Core 508/508，ARM Release/.NET Native 构建与 APPX 身份/Python 载荷校验通过。
 - 2026-12-11 Python 交互控制台（提交 `85efef5`）：新增源码输入、运行/停止、超时、stdout/stderr 输出与清空；PythonConsolePolicy 复用档案/会话脚本开关和权限档位，只读拒绝、工作区修改逐次确认、完全访问放行，不授予脚本宿主能力。Core 507/507，ARM Release/.NET Native 构建与 APPX 身份/Python 载荷校验通过。W10M ARM 真机控制台未验。
 - 2026-12-11 手动模型价格与成本估算（提交 `9939820`）：模型详情新增币种、单位、输入/输出、缓存读写、推理、请求价配置与非负校验；新增 ModelPricing 和全局分币种成本汇总，未知/歧义价格保持未知，不按免费处理，明确非服务端发票。Core 506/506，ARM Release/.NET Native 构建与 APPX 身份/Python 载荷校验通过。
 - 2026-12-11 每日用量预算（提交 `2e74480`）：新增 UsageBudgetSettings/UsageBudgetService，按本地技术日志与发送前上下文估算每日 token，支持阈值预警和可选阻止；阻止发生在用户消息落盘与网络请求之前。设置页与用量中心展示预算状态。Core 505/505，ARM Release/.NET Native 构建与 APPX 身份/Python 载荷校验通过。预算不代表服务端余额或发票。

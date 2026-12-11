@@ -111,6 +111,8 @@ namespace Yanshuai.Messages.Tests
 
         public int WriteCount { get; private set; }
         public int MoveCount { get; private set; }
+        public int ReadTextCount { get; private set; }
+        public int OpenReadCount { get; private set; }
 
         public Task<bool> ExistsAsync(string relativePath)
         {
@@ -121,6 +123,7 @@ namespace Yanshuai.Messages.Tests
         {
             lock (_gate)
             {
+                ReadTextCount++;
                 byte[] data;
                 if (!_files.TryGetValue(Norm(relativePath), out data))
                 {
@@ -191,6 +194,20 @@ namespace Yanshuai.Messages.Tests
                     throw new System.IO.FileNotFoundException(relativePath);
                 }
                 return Task.FromResult(data);
+            }
+        }
+
+        public Task<System.IO.Stream> OpenReadAsync(string relativePath)
+        {
+            lock (_gate)
+            {
+                OpenReadCount++;
+                byte[] data;
+                if (!_files.TryGetValue(Norm(relativePath), out data))
+                {
+                    throw new System.IO.FileNotFoundException(relativePath);
+                }
+                return Task.FromResult<System.IO.Stream>(new System.IO.MemoryStream(data, false));
             }
         }
 

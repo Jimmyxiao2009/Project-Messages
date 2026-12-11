@@ -75,6 +75,13 @@ namespace Yanshuai.Messages.Tools
             return Task.FromResult(File.ReadAllBytes(path));
         }
 
+        public Task<Stream> OpenReadAsync(string relativePath)
+        {
+            var path = Resolve(relativePath);
+            if (!File.Exists(path)) throw new FileNotFoundException(relativePath);
+            return Task.FromResult<Stream>(new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete));
+        }
+
         public Task WriteBytesAsync(string relativePath, byte[] data)
         {
             var path = Resolve(relativePath);

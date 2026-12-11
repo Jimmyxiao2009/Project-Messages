@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Text;
 using System.Threading;
@@ -106,33 +107,39 @@ namespace Yanshuai.Messages.Core
                 if (!TryParsePath(path, out slug, out conversationId)) continue;
                 if (!string.IsNullOrEmpty(filter.ProfileSlug) && !string.Equals(slug, filter.ProfileSlug, StringComparison.OrdinalIgnoreCase)) continue;
                 report.ScannedFiles++;
-                string text;
-                try { text = await _store.ReadTextAsync(path).ConfigureAwait(false); }
+                try
+                {
+                    using (var stream = await _store.OpenReadAsync(path).ConfigureAwait(false))
+                    using (var reader = new StreamReader(stream, System.Text.Encoding.UTF8, true, 4096))
+                    {
+                        string raw;
+                        while ((raw = await reader.ReadLineAsync().ConfigureAwait(false)) != null)
+                        {
+                            ct.ThrowIfCancellationRequested();
+                            var line = raw.Trim();
+                            if (line.Length == 0) continue;
+                            TechLogEntry entry;
+                            try { entry = JsonBridge.Deserialize<TechLogEntry>(line); }
+                            catch (Exception) { continue; }
+                            if (entry == null || !Matches(entry, filter)) continue;
+                            report.TotalMatchedRecords++;
+                            TokenTechLog.Accumulate(report.Summary, entry);
+                            AddGroup(modelGroups, string.IsNullOrWhiteSpace(entry.Model) ? "unknown" : entry.Model, entry);
+                            AddGroup(providerGroups, string.IsNullOrWhiteSpace(entry.Provider) ? "unknown" : entry.Provider, entry);
+                            AddGroup(purposeGroups, string.IsNullOrEmpty(entry.Purpose) ? "chat" : entry.Purpose, entry);
+                            AddGroup(dayGroups, entry.At.UtcDateTime.Date, entry);
+                            AddCost(costs, entry, priceMap, ambiguousPrices);
+                            if (filter.MaxRecords <= 0 || report.Records.Count < filter.MaxRecords)
+                                report.Records.Add(new GlobalUsageRecord { ProfileSlug = slug, ConversationId = conversationId, Entry = entry });
+                            else report.Truncated = true;
+                        }
+                    }
+                }
+                catch (OperationCanceledException) { throw; }
                 catch (Exception ex)
                 {
                     report.SkippedFiles++;
                     _log.Log(LogLevel.Warning, "usage", "读取用量文件失败：" + ex.GetType().Name);
-                    continue;
-                }
-                foreach (var raw in (text ?? "").Split('\n'))
-                {
-                    ct.ThrowIfCancellationRequested();
-                    var line = raw.Trim();
-                    if (line.Length == 0) continue;
-                    TechLogEntry entry;
-                    try { entry = JsonBridge.Deserialize<TechLogEntry>(line); }
-                    catch (Exception) { continue; }
-                    if (entry == null || !Matches(entry, filter)) continue;
-                    report.TotalMatchedRecords++;
-                    TokenTechLog.Accumulate(report.Summary, entry);
-                    AddGroup(modelGroups, string.IsNullOrWhiteSpace(entry.Model) ? "unknown" : entry.Model, entry);
-                    AddGroup(providerGroups, string.IsNullOrWhiteSpace(entry.Provider) ? "unknown" : entry.Provider, entry);
-                    AddGroup(purposeGroups, string.IsNullOrEmpty(entry.Purpose) ? "chat" : entry.Purpose, entry);
-                    AddGroup(dayGroups, entry.At.UtcDateTime.Date, entry);
-                    AddCost(costs, entry, priceMap, ambiguousPrices);
-                    if (filter.MaxRecords <= 0 || report.Records.Count < filter.MaxRecords)
-                        report.Records.Add(new GlobalUsageRecord { ProfileSlug = slug, ConversationId = conversationId, Entry = entry });
-                    else report.Truncated = true;
                 }
             }
 

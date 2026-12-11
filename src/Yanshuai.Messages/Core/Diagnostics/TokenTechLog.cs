@@ -15,6 +15,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -157,50 +158,76 @@ namespace Yanshuai.Messages.Core
         {
             var result = new List<TechLogEntry>();
             if (string.IsNullOrEmpty(conversationId)) return result;
-
             var path = PathFor(profileSlug, conversationId);
-            string text;
             try
             {
                 if (!await _store.ExistsAsync(path).ConfigureAwait(false)) return result;
-                text = await _store.ReadTextAsync(path).ConfigureAwait(false);
+                using (var stream = await _store.OpenReadAsync(path).ConfigureAwait(false))
+                using (var reader = new StreamReader(stream, Encoding.UTF8, true, 4096))
+                {
+                    var recent = max > 0 ? new Queue<TechLogEntry>() : null;
+                    string raw;
+                    while ((raw = await reader.ReadLineAsync().ConfigureAwait(false)) != null)
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        var line = raw.Trim();
+                        if (line.Length == 0) continue;
+                        try
+                        {
+                            var entry = JsonBridge.Deserialize<TechLogEntry>(line);
+                            if (entry == null) continue;
+                            if (recent == null) result.Add(entry);
+                            else
+                            {
+                                recent.Enqueue(entry);
+                                if (recent.Count > max) recent.Dequeue();
+                            }
+                        }
+                        catch (Exception) { }
+                    }
+                    if (recent != null) result.AddRange(recent);
+                }
             }
+            catch (OperationCanceledException) { throw; }
             catch (Exception ex)
             {
                 _log.Log(LogLevel.Warning, "techlog", "读取失败：" + ex.GetType().Name);
-                return result;
             }
-
-            if (string.IsNullOrEmpty(text)) return result;
-
-            foreach (var raw in text.Split('\n'))
-            {
-                var line = raw.Trim();
-                if (line.Length == 0) continue;
-
-                try
-                {
-                    var entry = JsonBridge.Deserialize<TechLogEntry>(line);
-                    if (entry != null) result.Add(entry);
-                }
-                catch (Exception)
-                {
-                    // 单行坏掉就跳过 —— 这正是选 JSONL 的原因
-                }
-            }
-
-            if (max > 0 && result.Count > max)
-            {
-                result.RemoveRange(0, result.Count - max);
-            }
-
             return result;
         }
 
         public async Task<TechLogSummary> SummarizeAsync(string profileSlug, string conversationId, CancellationToken ct)
         {
-            var entries = await ReadAsync(profileSlug, conversationId, 0, ct).ConfigureAwait(false);
-            return Summarize(entries);
+            var summary = new TechLogSummary();
+            if (string.IsNullOrEmpty(conversationId)) return summary;
+            var path = PathFor(profileSlug, conversationId);
+            try
+            {
+                if (!await _store.ExistsAsync(path).ConfigureAwait(false)) return summary;
+                using (var stream = await _store.OpenReadAsync(path).ConfigureAwait(false))
+                using (var reader = new StreamReader(stream, Encoding.UTF8, true, 4096))
+                {
+                    string raw;
+                    while ((raw = await reader.ReadLineAsync().ConfigureAwait(false)) != null)
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        var line = raw.Trim();
+                        if (line.Length == 0) continue;
+                        try
+                        {
+                            var entry = JsonBridge.Deserialize<TechLogEntry>(line);
+                            if (entry != null) Accumulate(summary, entry);
+                        }
+                        catch (Exception) { }
+                    }
+                }
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex)
+            {
+                _log.Log(LogLevel.Warning, "techlog", "汇总读取失败：" + ex.GetType().Name);
+            }
+            return summary;
         }
 
         public static TechLogSummary Summarize(List<TechLogEntry> entries)

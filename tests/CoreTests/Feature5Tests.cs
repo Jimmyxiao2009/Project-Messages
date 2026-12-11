@@ -318,6 +318,7 @@ namespace Yanshuai.Messages.Tests
                 if (path == _failPath) throw new IOException("simulated read failure");
                 return _inner.ReadBytesAsync(path);
             }
+            public Task<System.IO.Stream> OpenReadAsync(string path) { return _inner.OpenReadAsync(path); }
             public Task<long> GetLengthAsync(string path) { return _inner.GetLengthAsync(path); }
             public Task<DateTimeOffset> GetLastModifiedAsync(string path) { return _inner.GetLastModifiedAsync(path); }
             public Task WriteBytesAsync(string path, byte[] data) { return _inner.WriteBytesAsync(path, data); }

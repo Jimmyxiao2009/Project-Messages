@@ -9,6 +9,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -26,6 +27,9 @@ namespace Yanshuai.Messages.Core
 
         /// <summary>文本文件也能读，按 UTF-8 编码返回。</summary>
         Task<byte[]> ReadBytesAsync(string relativePath);
+
+        /// <summary>打开只读流；调用方负责释放。用于 JSONL 等大文件按行处理。</summary>
+        Task<Stream> OpenReadAsync(string relativePath);
 
         /// <summary>只取文件字节长度，不读取正文。</summary>
         Task<long> GetLengthAsync(string relativePath);
