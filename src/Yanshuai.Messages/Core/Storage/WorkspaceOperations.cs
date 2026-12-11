@@ -236,6 +236,79 @@ namespace Yanshuai.Messages.Core
             finally { _gate.Release(); }
         }
 
+        public sealed class OrphanAttachmentReport
+        {
+            public List<string> Files { get; } = new List<string>();
+            public long Bytes { get; set; }
+            public int ScannedFiles { get; set; }
+        }
+
+        /// <summary>
+        /// 扫描没有被任何会话正文、分支或草稿引用的附件。只返回计划，不自动删除。
+        /// </summary>
+        public async Task<OrphanAttachmentReport> FindOrphanAttachmentsAsync(Profile profile, CancellationToken ct)
+        {
+            var report = new OrphanAttachmentReport();
+            if (profile == null) return report;
+            var referenced = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var entry in await _workspace.ListConversationsAsync(profile.Slug, true).ConfigureAwait(false))
+            {
+                ct.ThrowIfCancellationRequested();
+                var conversation = await _workspace.LoadConversationAsync(profile.Slug, entry.Id).ConfigureAwait(false);
+                if (conversation == null) continue;
+                foreach (var message in conversation.Messages) AddAttachmentReferences(referenced, profile.Slug, message);
+                foreach (var variants in conversation.Variants.Values)
+                    foreach (var message in variants) AddAttachmentReferences(referenced, profile.Slug, message);
+            }
+            var draftPath = WorkspaceLayout.FilesDir(profile.Slug) + "/draft.json";
+            var draft = await JsonStore.TryReadAsync<Conversation>(_store, draftPath, _log).ConfigureAwait(false);
+            if (draft != null)
+            {
+                foreach (var message in draft.Messages) AddAttachmentReferences(referenced, profile.Slug, message);
+                foreach (var variants in draft.Variants.Values)
+                    foreach (var message in variants) AddAttachmentReferences(referenced, profile.Slug, message);
+            }
+            string prefix = WorkspaceLayout.AttachmentsDir(profile.Slug) + "/";
+            foreach (var file in await _store.ListFilesAsync(WorkspaceLayout.AttachmentsDir(profile.Slug), true).ConfigureAwait(false))
+            {
+                ct.ThrowIfCancellationRequested();
+                if (!file.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) continue;
+                report.ScannedFiles++;
+                if (referenced.Contains(file)) continue;
+                report.Files.Add(file);
+                report.Bytes += await _store.GetLengthAsync(file).ConfigureAwait(false);
+            }
+            return report;
+        }
+
+        private static void AddAttachmentReferences(HashSet<string> referenced, string slug, Message message)
+        {
+            if (message == null || message.Attachments == null) return;
+            foreach (var attachment in message.Attachments)
+            {
+                if (string.IsNullOrWhiteSpace(attachment.Path)) continue;
+                string path = attachment.Path.StartsWith(slug + "/", StringComparison.OrdinalIgnoreCase)
+                    ? attachment.Path : slug + "/" + attachment.Path;
+                referenced.Add(path.Replace('\\', '/'));
+            }
+        }
+
+        public async Task<int> DeleteOrphanAttachmentsAsync(OrphanAttachmentReport report, CancellationToken ct)
+        {
+            if (report == null) return 0;
+            int deleted = 0;
+            foreach (var file in report.Files)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (await _store.ExistsAsync(file).ConfigureAwait(false))
+                {
+                    await _store.DeleteAsync(file).ConfigureAwait(false);
+                    deleted++;
+                }
+            }
+            return deleted;
+        }
+
         private async Task MoveConversationArtifactsAsync(string sourceSlug, string conversationId, string targetSlug)
         {
             var sourceLog = sourceSlug + "/conversations/tech/" + conversationId + ".jsonl";

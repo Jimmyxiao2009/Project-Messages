@@ -172,21 +172,11 @@ namespace Yanshuai.Messages.Core
         {
             try
             {
-                var bytes = await _store.ReadBytesAsync(path).ConfigureAwait(false);
-                return bytes != null ? bytes.Length : 0;
+                return await _store.GetLengthAsync(path).ConfigureAwait(false);
             }
             catch (Exception)
             {
-                // 读不出来（二进制或已损坏）时按文本再试一次，仍失败算 0
-                try
-                {
-                    var text = await _store.ReadTextAsync(path).ConfigureAwait(false);
-                    return text != null ? Encoding.UTF8.GetByteCount(text) : 0;
-                }
-                catch (Exception)
-                {
-                    return 0;
-                }
+                return 0;
             }
         }
 

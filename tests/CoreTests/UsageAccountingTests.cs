@@ -112,6 +112,41 @@ namespace Yanshuai.Messages.Tests
                 Check.False(store.ExistsAsync(TokenTechLog.PathFor(target.Slug, conversation.Id)).GetAwaiter().GetResult(), "回收后不残留日志");
             });
 
+            Runner.Add("用量计量", "孤儿附件扫描覆盖分支且不自动删除", delegate
+            {
+                var store = new InMemoryFileStore();
+                var workspace = new Workspace(store, new InMemorySecretStore(), NullLogger.Instance, SystemClock.Instance);
+                workspace.InitializeAsync().GetAwaiter().GetResult();
+                var profile = workspace.CreateProfileAsync("orphans", null).GetAwaiter().GetResult();
+                var conversation = workspace.CreateConversation(profile, "c");
+                var used = WorkspaceLayout.AttachmentsDir(profile.Slug) + "/used.bin";
+                var branch = WorkspaceLayout.AttachmentsDir(profile.Slug) + "/branch.bin";
+                var orphan = WorkspaceLayout.AttachmentsDir(profile.Slug) + "/orphan.bin";
+                store.WriteBytesAsync(used, new byte[] { 1 }).GetAwaiter().GetResult();
+                store.WriteBytesAsync(branch, new byte[] { 2, 3 }).GetAwaiter().GetResult();
+                store.WriteBytesAsync(orphan, new byte[] { 4, 5, 6 }).GetAwaiter().GetResult();
+                conversation.Messages.Add(new Message { Attachments = new List<Attachment> { new Attachment { Path = used } } });
+                conversation.Variants["node"] = new List<Message> { new Message { Attachments = new List<Attachment> { new Attachment { Path = branch } } } };
+                workspace.SaveConversationAsync(profile.Slug, conversation).GetAwaiter().GetResult();
+                var operations = new WorkspaceOperations(workspace, store, NullLogger.Instance, SystemClock.Instance);
+                var report = operations.FindOrphanAttachmentsAsync(profile, CancellationToken.None).GetAwaiter().GetResult();
+                Check.EqualInt(1, report.Files.Count, "只发现一个孤儿");
+                Check.Equal(orphan, report.Files[0], "分支附件不算孤儿");
+                Check.EqualInt(3, (int)report.Bytes, "字节统计");
+                Check.True(store.ExistsAsync(orphan).GetAwaiter().GetResult(), "扫描不删除");
+                var deleted = operations.DeleteOrphanAttachmentsAsync(report, CancellationToken.None).GetAwaiter().GetResult();
+                Check.EqualInt(1, deleted, "显式清理一个");
+                Check.True(store.ExistsAsync(used).GetAwaiter().GetResult() && store.ExistsAsync(branch).GetAwaiter().GetResult(), "引用附件保留");
+            });
+
+            Runner.Add("用量计量", "存储统计按文件长度且不读取二进制正文", delegate
+            {
+                var store = new InMemoryFileStore();
+                store.WriteBytesAsync("p/files/attachments/a.bin", new byte[100]).GetAwaiter().GetResult();
+                var stats = new StorageStatsService(store, NullLogger.Instance).MeasureAsync("", CancellationToken.None).GetAwaiter().GetResult();
+                Check.EqualInt(100, (int)stats.TotalBytes, "真实字节长度");
+            });
+
             Runner.Add("用量计量", "Gemini 目录保留输出上限与逐字段来源", delegate
             {
                 var models = GeminiChatProvider.ParseModelList("{\"models\":[{\"name\":\"models/gemini-2.5-flash\",\"inputTokenLimit\":1048576,\"outputTokenLimit\":65536,\"inputModalities\":[\"text\",\"image\"]}]}");

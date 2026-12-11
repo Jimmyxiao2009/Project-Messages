@@ -17,7 +17,9 @@ namespace Yanshuai.Messages.Ui.Pages
             var backup = Check("旧备份与导出（保留文件名排序最新的一份）", false);
             var log = Check("轮换诊断日志（保留当前日志）", false);
             var trash = Check("永久清空回收区", false);
-            Text("会话、附件与记忆不在这里清理。", true);
+            var orphanAttachments = await S.Operations.FindOrphanAttachmentsAsync(Context.Profile, Lifetime.Token);
+            var orphans = Check("无引用附件（" + orphanAttachments.Files.Count + " 个 · " + StorageStats.FormatBytes(orphanAttachments.Bytes) + "）", false);
+            Text("无引用附件扫描只检查当前档案的会话、分支与草稿；执行前会再次确认。", true);
             Command("清理所选", Windows.UI.Xaml.Controls.Symbol.Delete, async delegate {
                 RequireIdle();
                 if (!await Confirm("执行存储清理？", "所选文件将永久删除，回收区也无法恢复。", "清理")) return;
@@ -27,6 +29,11 @@ namespace Yanshuai.Messages.Ui.Pages
                 if (trash.IsChecked == true) {
                     foreach (var entry in await S.Operations.ListTrashAsync()) { await S.Operations.PurgeAsync(entry); count++; }
                     await W.PurgeTrashAsync();
+                }
+                if (orphans.IsChecked == true) {
+                    var fresh = await S.Operations.FindOrphanAttachmentsAsync(Context.Profile, Lifetime.Token);
+                    if (fresh.Files.Count > 0 && await Confirm("清理无引用附件？", "将永久删除 " + fresh.Files.Count + " 个文件，共 " + StorageStats.FormatBytes(fresh.Bytes) + "。", "清理"))
+                        count += await S.Operations.DeleteOrphanAttachmentsAsync(fresh, Lifetime.Token);
                 }
                 Status.Text = "已清理 " + count + " 项。";
             });
