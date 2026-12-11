@@ -2,15 +2,15 @@
 
 仓库与基线
 仓库 https://github.com/Jimmyxiao2009/Project-Messages
-测试分支 codex/yanshuai-arm-build-check-20261127
-已验证构建的提交 93edd22d04b6fb4d09aea76e98867d2262ca6329（源码 02b6ae1）
-带 AlterGate Python 的 GitHub Actions 构建 https://github.com/Jimmyxiao2009/Project-Messages/actions/runs/46696113827
-签名 ARM32 Release https://github.com/Jimmyxiao2009/Project-Messages/releases/tag/v1.3.17.2-20261201
+修复分支 fix/quality-audit-20261211
+当前发布版本 1.3.17.3（包名 com.yanshuai.messages，Publisher CN=LockWizard）
+签名 ARM32 Release https://github.com/Jimmyxiao2009/Project-Messages/releases/tag/v1.3.17.3-20261211
+GitHub Actions 工作流 .github/workflows/arm-build.yml 在 Tag 推送时运行 Core 测试、ARM 构建、Python 载荷校验、签名、安装 ZIP 和 Release 发布。
 
 构建与验证
 本地 .NET 10 用于 Core 测试。
 dotnet run --project tests/CoreTests/CoreTests.csproj -c Release
-在源码提交 02b6ae1 复测为 357/375 通过，18 项失败与交接前基线一致（后续提交只改工作流和包版本，不改 Core）。
+在 fix/quality-audit-20261211 上复测为 433/433 通过；发布工作流会在每次 Tag 构建前重新运行全部 Core 回归测试。
 注意：本机若存在环境变量 Version=V3.6.0.0（或 Ice-Version），MSBuild 会把它当项目版本，NuGet 报 MSB4181，真实原因是 obj/project.assets.json 里的 NU1105；运行前在当前进程执行 Remove-Item Env:Version,Env:Ice-Version 即可，不要改系统环境。
 
 UWP 用 .github/workflows/arm-build.yml 在 GitHub Actions 的 windows-2022 上构建。工作流从固定发布取得 PythonTerminal_0.1.0.1_ARM.appx，校验 SHA-256，提取 python-uwp.dll、z.dll 和完整 Lib 目录，再通过 /p:PyUwpRuntimeDir=<目录> 交给 ARM Release 构建。言枢使用自己的清单和签名配置。

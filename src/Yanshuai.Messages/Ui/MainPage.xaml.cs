@@ -39,6 +39,7 @@ namespace Yanshuai.Messages.Ui
         private readonly StringBuilder _streamingText = new StringBuilder();
 
         private CancellationTokenSource _speechCts;
+        private Windows.Media.Playback.MediaPlayer _replySound;
 
         public MainPage()
         {
@@ -56,7 +57,8 @@ namespace Yanshuai.Messages.Ui
                 throw;
             }
             TimelineList.ItemsSource = _rows;
-            ReplySoundPlayer.Source = new Uri("ms-appx:///Assets/notify.wav");
+            _replySound = new Windows.Media.Playback.MediaPlayer { Volume = 0.25 };
+            _replySound.Source = Windows.Media.Core.MediaSource.CreateFromUri(new Uri("ms-appx:///Assets/notify.wav"));
 
             Loaded += ChatStatus_Loaded; Unloaded += ChatStatus_Unloaded;
             Platform.StartupTrace.Mark("MainPage ctor: 完成");
@@ -69,9 +71,10 @@ namespace Yanshuai.Messages.Ui
         {
             try
             {
-                if (_services == null || !_services.Workspace.Settings.ReplySound) return;
-                ReplySoundPlayer.Stop();
-                ReplySoundPlayer.Play();
+                if (_services == null || !_services.Workspace.Settings.ReplySound || _replySound == null) return;
+                _replySound.Pause();
+                _replySound.PlaybackSession.Position = TimeSpan.Zero;
+                _replySound.Play();
             }
             catch (Exception ex) { App.WriteCrashLog("REPLY_SOUND", ex); }
         }

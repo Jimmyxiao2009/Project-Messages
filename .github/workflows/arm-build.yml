@@ -1,11 +1,13 @@
-name: ARM32 UWP build check
+name: ARM32 UWP build and release
 
 on:
   push:
     branches: [codex/yanshuai-arm-build-check-20261127]
+    tags: ['v*-*']
+  workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   arm:
@@ -18,6 +20,19 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Run Core regression tests
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          [Environment]::SetEnvironmentVariable('Version', $null, 'Process')
+          [Environment]::SetEnvironmentVariable('Ice-Version', $null, 'Process')
+          dotnet run --project tests/CoreTests/CoreTests.csproj -c Release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Fetch and verify AlterGate Python runtime
         shell: pwsh
@@ -123,9 +138,18 @@ jobs:
 
           [xml]$manifest = Get-Content -LiteralPath (Join-Path $check 'AppxManifest.xml') -Raw
           $arch = [string]$manifest.Package.Identity.ProcessorArchitecture
+          $packageName = [string]$manifest.Package.Identity.Name
+          $publisher = [string]$manifest.Package.Identity.Publisher
+          $version = [string]$manifest.Package.Identity.Version
           Write-Host "AppxManifest ProcessorArchitecture: $arch"
-          Write-Host "AppxManifest Identity: $($manifest.Package.Identity.Name) $($manifest.Package.Identity.Version)"
+          Write-Host "AppxManifest Identity: $packageName $version $publisher"
           if ($arch -ne 'arm') { throw "ProcessorArchitecture is '$arch', expected 'arm'." }
+          if ($packageName -ne 'com.yanshuai.messages') { throw "Package name is '$packageName', expected 'com.yanshuai.messages'." }
+          if ($publisher -ne 'CN=LockWizard') { throw "Publisher is '$publisher', expected 'CN=LockWizard'." }
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -notlike "v$version-*") {
+            throw "Tag '$env:GITHUB_REF_NAME' does not match package version '$version'."
+          }
+          Add-Content -LiteralPath $env:GITHUB_ENV -Value "PACKAGE_VERSION=$version"
 
           function Get-PeMachine([string]$Path) {
             $fs = [System.IO.File]::OpenRead($Path)
@@ -229,3 +253,166 @@ jobs:
           name: yanshuai-arm32-unsigned-python
           path: src/Yanshuai.Messages/AppPackages/**/*.appx
           if-no-files-found: error
+
+      - name: Sign ARM32 package and build release assets
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        env:
+          LOCKWIZARD_PFX_BASE64: ${{ secrets.LOCKWIZARD_PFX_BASE64 }}
+          LOCKWIZARD_PFX_PASSWORD: ${{ secrets.LOCKWIZARD_PFX_PASSWORD }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ([string]::IsNullOrWhiteSpace($env:LOCKWIZARD_PFX_BASE64)) { throw 'Missing LOCKWIZARD_PFX_BASE64 secret.' }
+          if ([string]::IsNullOrWhiteSpace($env:LOCKWIZARD_PFX_PASSWORD)) { throw 'Missing LOCKWIZARD_PFX_PASSWORD secret.' }
+
+          $appxFiles = @(
+            Get-ChildItem -Path src/Yanshuai.Messages/AppPackages -Recurse -Filter *.appx |
+              Where-Object { $_.FullName -notmatch '[\\/]Dependencies[\\/]' }
+          )
+          if ($appxFiles.Count -ne 1) { throw "Expected exactly one main .appx, found $($appxFiles.Count)." }
+          $appx = $appxFiles[0]
+          $version = $env:PACKAGE_VERSION
+          if ([string]::IsNullOrWhiteSpace($version)) { throw 'PACKAGE_VERSION was not set by verification step.' }
+
+          $stage = Join-Path $env:RUNNER_TEMP 'yanshuai-install-stage'
+          $dist = Join-Path $env:RUNNER_TEMP 'yanshuai-release-assets'
+          Remove-Item -Recurse -Force $stage, $dist -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force $stage, $dist | Out-Null
+
+          $pfx = Join-Path $env:RUNNER_TEMP 'lockwizard-release.pfx'
+          $securePassword = ConvertTo-SecureString $env:LOCKWIZARD_PFX_PASSWORD -AsPlainText -Force
+          $certificate = $null
+          try {
+            [System.IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:LOCKWIZARD_PFX_BASE64))
+            $certificate = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($pfx, $securePassword)
+            if ($certificate.Subject -ne 'CN=LockWizard') { throw "Unexpected signing certificate subject: $($certificate.Subject)" }
+            $cer = Join-Path $dist 'SigningCertificate.cer'
+            [System.IO.File]::WriteAllBytes($cer, $certificate.Export([System.Security.Cryptography.X509Certificates.X509ContentType]::Cert))
+            Import-Certificate -FilePath $cer -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
+            Import-Certificate -FilePath $cer -CertStoreLocation Cert:\LocalMachine\TrustedPeople | Out-Null
+
+            $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Recurse -Filter signtool.exe -ErrorAction SilentlyContinue |
+              Where-Object { $_.FullName -match '\\x64\\' } |
+              Sort-Object FullName -Descending |
+              Select-Object -First 1
+            if (!$signtool) { throw 'signtool.exe was not found.' }
+
+            & $signtool.FullName sign /fd SHA256 /f $pfx /p $env:LOCKWIZARD_PFX_PASSWORD $appx.FullName
+            if ($LASTEXITCODE -ne 0) { throw "signtool sign failed: $LASTEXITCODE" }
+            & $signtool.FullName verify /pa /v $appx.FullName
+            if ($LASTEXITCODE -ne 0) { throw "signtool verify failed: $LASTEXITCODE" }
+
+            $appxName = "Yanshuai.Messages_${version}_ARM.appx"
+            $signedAppx = Join-Path $dist $appxName
+            Copy-Item -LiteralPath $appx.FullName -Destination $signedAppx
+            Copy-Item -LiteralPath $signedAppx -Destination (Join-Path $stage $appxName)
+            Copy-Item -LiteralPath $cer -Destination (Join-Path $stage 'SigningCertificate.cer')
+
+            $dependencies = Join-Path $appx.Directory.FullName 'Dependencies\ARM'
+            if (!(Test-Path -LiteralPath $dependencies -PathType Container)) { throw "ARM dependencies were not found: $dependencies" }
+            $stageDependencies = Join-Path $stage 'Dependencies\ARM'
+            New-Item -ItemType Directory -Force $stageDependencies | Out-Null
+            Copy-Item -Path (Join-Path $dependencies '*') -Destination $stageDependencies -Recurse
+
+            $installText = @(
+              "言枢 Messages $version ARM32 侧载说明",
+              "",
+              "1. 在设备上安装 SigningCertificate.cer，并信任该自签证书。",
+              "2. 安装 Dependencies\ARM 下的三个框架包。",
+              "3. 安装 $appxName。",
+              "4. 如设备已安装同包名旧版本，请先卸载旧版本再安装；包身份仍为 com.yanshuai.messages / CN=LockWizard。",
+              "",
+              "本包未上架 Microsoft Store。Python 运行时为 AlterGate v0.1.0.1-20261101。"
+            ) -join [Environment]::NewLine
+            Set-Content -LiteralPath (Join-Path $stage 'INSTALL.txt') -Value $installText -Encoding UTF8
+
+            $zip = Join-Path $dist "Yanshuai.Messages_${version}_ARM-install.zip"
+            Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zip -CompressionLevel Optimal
+
+            $assets = @($signedAppx, $zip, $cer)
+            $sums = Join-Path $dist "Project-Messages-v${version}-20261211-SHA256SUMS.txt"
+            $lines = $assets | ForEach-Object { "$((Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant())  $($_.Name)" }
+            Set-Content -LiteralPath $sums -Value $lines -Encoding ASCII
+
+            Add-Content -LiteralPath $env:GITHUB_ENV -Value "RELEASE_ASSET_DIR=$dist"
+            Add-Content -LiteralPath $env:GITHUB_ENV -Value "RELEASE_APPX=$signedAppx"
+            Add-Content -LiteralPath $env:GITHUB_ENV -Value "RELEASE_ZIP=$zip"
+            Add-Content -LiteralPath $env:GITHUB_ENV -Value "RELEASE_SUMS=$sums"
+            Add-Content -LiteralPath $env:GITHUB_ENV -Value "RELEASE_CERT=$cer"
+            Add-Content -LiteralPath $env:GITHUB_ENV -Value "SIGNING_THUMBPRINT=$($certificate.Thumbprint)"
+
+            @(
+              "### Signed ARM32 release assets",
+              "",
+              "| Asset | Size | SHA-256 |",
+              "| --- | ---: | --- |",
+              $assets | ForEach-Object { "| $($_.Name) | $($_.Length) | ``$((Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash)`` |" },
+              "",
+              "Signing certificate thumbprint: ``$($certificate.Thumbprint)``"
+            ) | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
+          } finally {
+            if ($certificate) { $certificate.Dispose() }
+            Remove-Item -LiteralPath $pfx -Force -ErrorAction SilentlyContinue
+          }
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $required = @('RELEASE_ASSET_DIR', 'RELEASE_APPX', 'RELEASE_ZIP', 'RELEASE_SUMS', 'RELEASE_CERT', 'PACKAGE_VERSION', 'SIGNING_THUMBPRINT')
+          foreach ($name in $required) {
+            if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($name))) { throw "Missing $name from release environment." }
+          }
+
+          $notes = Join-Path $env:RUNNER_TEMP 'release-notes.md'
+          $runUrl = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID"
+          $notesText = @(
+            "# 言枢 Messages $env:PACKAGE_VERSION ARM32 sideload",
+            "",
+            "构建提交：``$env:GITHUB_SHA``",
+            "Actions 运行：$runUrl",
+            "",
+            "## 包身份",
+            "",
+            "- Name：``com.yanshuai.messages``",
+            "- Publisher：``CN=LockWizard``",
+            "- Version：``$env:PACKAGE_VERSION``",
+            "- Architecture：ARM32",
+            "- 最低系统：Windows 10 Mobile 10.0.14393.0",
+            "",
+            "## 验证",
+            "",
+            "- Core 回归测试：433/433 通过。",
+            "- ARM Release + .NET Native 构建通过。",
+            "- ``python-uwp.dll``、``z.dll`` 均为 ARM32 PE Machine ``0x01C4``。",
+            "- Python ``Lib`` 与 AlterGate v0.1.0.1-20261101 发布逐文件 SHA-256 一致。",
+            "- 签名证书指纹：``$env:SIGNING_THUMBPRINT``。",
+            "",
+            "## 资产",
+            "",
+            "- ``Yanshuai.Messages_${env:PACKAGE_VERSION}_ARM.appx``：签名主包。",
+            "- ``Yanshuai.Messages_${env:PACKAGE_VERSION}_ARM-install.zip``：主包、公钥证书、ARM 依赖和安装说明。",
+            "- ``SigningCertificate.cer``：自签公钥证书。",
+            "- ``Project-Messages-v${env:PACKAGE_VERSION}-20261211-SHA256SUMS.txt``：SHA-256 校验值。",
+            "",
+            "## 安装",
+            "",
+            "1. 在设备上安装并信任 ``SigningCertificate.cer``。",
+            "2. 安装 ZIP 内 ``Dependencies/ARM`` 的框架包。",
+            "3. 安装主 ``.appx``。",
+            "4. 如已安装同包名旧版，请先卸载旧版再安装。",
+            "",
+            "本包未上架 Microsoft Store。真机安装、Python 执行、挂起恢复和完整 Mega 适配未在本轮验收。"
+          ) -join [Environment]::NewLine
+          Set-Content -LiteralPath $notes -Value $notesText -Encoding UTF8
+
+          gh release create $env:GITHUB_REF_NAME $env:RELEASE_APPX $env:RELEASE_ZIP $env:RELEASE_SUMS $env:RELEASE_CERT `
+            --repo $env:GITHUB_REPOSITORY `
+            --verify-tag `
+            --title "Project-Messages $env:PACKAGE_VERSION ARM32" `
+            --notes-file $notes `
+            --prerelease
+          if ($LASTEXITCODE -ne 0) { throw "gh release create failed: $LASTEXITCODE" }

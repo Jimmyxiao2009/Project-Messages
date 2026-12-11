@@ -593,6 +593,5 @@
     </Grid>
     <Frame x:Name="DetailFrame" Visibility="Collapsed" Background="{StaticResource BgBrush}" />
     <Frame x:Name="InteractionFrame" Visibility="Collapsed" Background="{StaticResource BgBrush}" />
-    <MediaElement x:Name="ReplySoundPlayer" AutoPlay="False" Volume="0.25" />
   </Grid>
 </Page>
