@@ -20,6 +20,7 @@ AlterGate 固定发布 https://github.com/MoonlightLabCN/Project-AlterGate/relea
 已下载检查产物。1.3.17.2 主包为 ARM32、已签名，15,004,525 字节，SHA-256 662B33CB3399203CE4C50AFA6232289245349DEFC1DF0387CF1656F5A419F9C6；install.zip 为 18,626,344 字节，SHA-256 CB6A67A1AACA0D20EDAAD99C4F0D69A73DDCE8385C0F2444A8440500207B1A79。两个 DLL 与 Lib 的 2,026 个文件共 2,028 个，CI 逐文件 SHA-256 比对结果为缺失 0、多余 0、哈希不一致 0。
 签名证书已更换：上一版 CN=LockWizard（指纹 12D0ABC1D1096557354A86F0CA2FD31D789CF5DE）的私钥在本机不可用，本次使用新生成的自签 CN=LockWizard 证书，指纹 A0422A4D7FEE5C6DB387E4D099CD7935F06E2196，有效期 2026-12-02 至 2029-12-02。包身份 Publisher 仍为 CN=LockWizard；旧证书不会验证新包，安装前需信任 install.zip 里的 SigningCertificate.cer，已装旧版建议先卸载。
 发布产物包含主 appx、install.zip 和 SHA256SUMS；install.zip 内含签名 appx、公钥证书、ARM 依赖和 INSTALL.txt，不含私钥。CI 构建、包内检查、手机侧载和实际 Python 运行分别报告；手机侧载与真机 Python 运行本轮未执行。
+2026-12-11 发布产物完整性复核：完整下载 v1.3.17.3-20261211-r3 的 APPX、install.zip、SigningCertificate.cer 与 SHA256SUMS，sha256sum -c 三项全部 OK。APPX 15,140,299 字节（1649910a8e0364a3f9ce43ac6aa9536a9802765369b0b5d9a6ccd6e0f80cdc1b），ZIP 18,761,741 字节（9ed339c783ed349759c1bcf120e5e91c06f66a9f68d8726f29eed9640e8df12f），证书 b914b566cb7d4061471a6e8fec2bc2bf9f43dc74ffda4608395de64d14e817a5。
 
 用户反馈与当前状态
 1. Markdown 支持不全（待修）。当前手写解析器有可复现的缺口。无前导竖线的表格、表格里的转义竖线、引用式链接、行尾两个空格的硬换行，以及围栏代码块中的独立 $$ 都需要测试。源码 Ui/MarkdownBlock.cs。
