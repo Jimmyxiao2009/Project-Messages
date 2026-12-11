@@ -264,7 +264,7 @@ namespace Yanshuai.Messages.Tests
                 var store = new InMemoryFileStore();
                 var tech = new TokenTechLog(store, NullLogger.Instance);
                 var now = DateTimeOffset.UtcNow;
-                tech.AppendAsync("p1", "c1", new TechLogEntry { At = now.AddMinutes(-3), Model = "gpt-4o", Provider = "openai", Purpose = "chat", InputTokens = 10, OutputTokens = 5, ModelCalls = 1 }, CancellationToken.None).GetAwaiter().GetResult();
+                tech.AppendAsync("p1", "c1", new TechLogEntry { At = now.AddMinutes(-3), Model = "gpt-4o", Provider = "openai", Purpose = "chat", InputTokens = 10, OutputTokens = 5, ModelCalls = 1, Compressed = true, SavedTokens = 42 }, CancellationToken.None).GetAwaiter().GetResult();
                 tech.AppendAsync("p1", "c2", new TechLogEntry { At = now.AddMinutes(-2), Model = "gpt-4o-mini", Provider = "openai", Purpose = "assistant", InputTokens = 2, OutputTokens = 1, ModelCalls = 1 }, CancellationToken.None).GetAwaiter().GetResult();
                 tech.AppendAsync("p2", "c1", new TechLogEntry { At = now.AddMinutes(-1), Model = "gpt-4o", Provider = "anthropic", Purpose = "translation", InputTokens = 4, OutputTokens = 2, ModelCalls = 1 }, CancellationToken.None).GetAwaiter().GetResult();
                 store.AppendTextAsync(TokenTechLog.PathFor("p2", "c1"), "bad-line\n").GetAwaiter().GetResult();
@@ -279,6 +279,8 @@ namespace Yanshuai.Messages.Tests
                 Check.EqualInt(3, report.ByPurpose.Count, "按用途分组");
                 Check.Contains(GlobalUsageLog.Format(report), "gpt-4o", "文本摘要包含模型");
                 Check.Contains(GlobalUsageLog.ToCsv(report), "requestId", "CSV 表头完整");
+                Check.Contains(GlobalUsageLog.ToCsv(report), ",true,42,", "CSV 保留压缩与节省 token");
+                Check.Contains(GlobalUsageLog.Format(report), "压缩节省", "摘要展示压缩收益");
 
                 report = global.QueryAsync(new GlobalUsageFilter { Purpose = "chat" }, CancellationToken.None).GetAwaiter().GetResult();
                 Check.EqualInt(1, report.TotalMatchedRecords, "用途筛选");

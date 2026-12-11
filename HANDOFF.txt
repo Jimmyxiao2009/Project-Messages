@@ -37,6 +37,7 @@ AlterGate 固定发布 https://github.com/MoonlightLabCN/Project-AlterGate/relea
    https://github.com/MoonlightLabCN/Project-AlterGate
 
 其他已确认的功能缺口
+- 2026-12-11 最终静态审计收尾（待提交）：扫描序列化字段、XAML 事件与空委托，未发现缺失事件或空点击处理；补齐压缩标记/节省 token 的全局 CSV 与摘要展示、Python 历史源码长度展示。KnowledgeFile.AddedAtUtc 属于未接入的旧 knowledge.json 模型，当前设计按 files 根目录自动注入，保留字段兼容旧数据。Core 512/512，ARM Release/.NET Native 构建与 APPX 身份/Python 载荷校验通过。
 - 2026-12-11 本地搜索多词匹配（提交 `e4510ed`）：空格分词要求所有词同时命中，完整短语获得额外权重；单次查询仍一次加载一份会话正文，多有界 Top-K 与分页保持稳定。多词同时命中、短语优先测试通过；Core 512/512，ARM Release/.NET Native 构建与 APPX 身份/Python 载荷校验通过。
 - 2026-12-11 全局搜索范围筛选（提交 `2b2844a`）：WorkspaceSearch 新增类型/档案过滤，全局搜索页提供全部、档案、会话、记忆范围与档案选择，筛选变化重置分页；旧 API 兼容，类型/档案筛选测试通过。Core 511/511，ARM Release/.NET Native 构建与 APPX 身份/Python 载荷校验通过。
 - 2026-12-11 本地搜索相关性与有界排序（提交 `5f45f00`）：新增精确/前缀/出现次数/标题加成评分和有界 Top-K，按分数稳定返回 offset/limit；移除每会话 5 条静默截断，仍一次只加载一份会话正文。分页连续、七条同会话命中全保留、标题精确匹配优先测试通过；Core 510/510，ARM Release/.NET Native 构建与 APPX 身份/Python 载荷校验通过。

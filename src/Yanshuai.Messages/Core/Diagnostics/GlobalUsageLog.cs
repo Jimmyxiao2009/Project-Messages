@@ -273,6 +273,7 @@ namespace Yanshuai.Messages.Core
                 .Append("，TTS：").Append(s.TtsRequests).Append('\n');
             sb.Append("估算记录：").Append(s.EstimatedTurns).Append("，失败记录：").Append(s.FailedTurns)
                 .Append("，总耗时：").Append(s.TotalSeconds).Append(" 秒\n");
+            if (s.SavedTokens > 0) sb.Append("压缩节省：约 ").Append(s.SavedTokens).Append(" token\n");
             if (report.SkippedFiles > 0) sb.Append("无法读取文件：").Append(report.SkippedFiles).Append('\n');
             if (report.Truncated) sb.Append("明细已截断，仅显示前 ").Append(report.Records.Count).Append(" 条\n");
             if (report.ByModel.Count > 0)
@@ -309,7 +310,7 @@ namespace Yanshuai.Messages.Core
         public static string ToCsv(GlobalUsageReport report)
         {
             var sb = new StringBuilder();
-            sb.Append("at,profile,conversation,purpose,model,provider,input,output,cached,estimated,durationMs,firstTokenMs,httpRequests,modelCalls,toolCalls,error,requestId\n");
+            sb.Append("at,profile,conversation,purpose,model,provider,input,output,cached,estimated,durationMs,firstTokenMs,httpRequests,modelCalls,toolCalls,compressed,savedTokens,error,requestId\n");
             if (report == null) return sb.ToString();
             foreach (var record in report.Records)
             {
@@ -329,6 +330,8 @@ namespace Yanshuai.Messages.Core
                     .Append(e.HttpRequests.ToString(CultureInfo.InvariantCulture)).Append(',')
                     .Append(e.ModelCalls.ToString(CultureInfo.InvariantCulture)).Append(',')
                     .Append(e.ToolCalls.ToString(CultureInfo.InvariantCulture)).Append(',')
+                    .Append(e.Compressed ? "true" : "false").Append(',')
+                    .Append(e.SavedTokens.ToString(CultureInfo.InvariantCulture)).Append(',')
                     .Append(Csv(e.Error)).Append(',')
                     .Append(Csv(e.RequestId)).Append('\n');
             }

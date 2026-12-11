@@ -39,7 +39,8 @@ namespace Yanshuai.Messages.Ui.Pages
                     historyPanel.Children.Add(new TextBlock
                     {
                         Text = record.At.ToLocalTime().ToString("MM-dd HH:mm:ss") + " · " + (record.Ok ? "成功" : "失败")
-                            + " · " + record.DurationMs + " ms · exit " + record.ExitCode + (record.TimedOut ? " · 超时" : ""),
+                            + " · " + record.DurationMs + " ms · exit " + record.ExitCode + (record.TimedOut ? " · 超时" : "")
+                            + " · 源码 " + record.SourceLength + " 字符",
                         TextWrapping = Windows.UI.Xaml.TextWrapping.Wrap,
                         FontSize = 13
                     });
