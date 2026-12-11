@@ -101,6 +101,14 @@ namespace Yanshuai.Messages.Core
         public const string Model = "model";
     }
 
+    public sealed class UsageBudgetSettings
+    {
+        [JsonProperty("enabled")] public bool Enabled { get; set; }
+        [JsonProperty("dailyTokenBudget")] public long DailyTokenBudget { get; set; }
+        [JsonProperty("warnPercent")] public int WarnPercent { get; set; } = 80;
+        [JsonProperty("blockWhenExceeded")] public bool BlockWhenExceeded { get; set; }
+    }
+
     public sealed class GlobalSettings
     {
         [JsonProperty("version")] public int Version { get; set; } = 1;
@@ -167,6 +175,7 @@ namespace Yanshuai.Messages.Core
         [JsonProperty("authorizedFolders")] public List<AuthorizedFolder> AuthorizedFolders { get; set; } = new List<AuthorizedFolder>();
         [JsonProperty("lastSeenCrash")] public long LastSeenCrash { get; set; }
         [JsonProperty("mega")] public MegaSettings Mega { get; set; } = new MegaSettings();
+        [JsonProperty("usageBudget")] public UsageBudgetSettings UsageBudget { get; set; } = new UsageBudgetSettings();
         public GlobalSettings()
         {
             Search = new SearchSettings();
@@ -194,6 +203,9 @@ namespace Yanshuai.Messages.Core
             if (AssistantModel == null) AssistantModel = new ModelRef();
             if (SpeechModel == null) SpeechModel = new ModelRef();
             if (Mega == null) Mega = new MegaSettings();
+            if (UsageBudget == null) UsageBudget = new UsageBudgetSettings();
+            if (UsageBudget.DailyTokenBudget < 0) UsageBudget.DailyTokenBudget = 0;
+            if (UsageBudget.WarnPercent < 1 || UsageBudget.WarnPercent > 100) UsageBudget.WarnPercent = 80;
             if (string.IsNullOrEmpty(SpeechEngine)) SpeechEngine = SpeechEngines.System;
             if (SpeechModelVoice == null) SpeechModelVoice = "";
             if (Search.MaxResults <= 0) Search.MaxResults = 5;

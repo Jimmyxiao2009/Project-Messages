@@ -123,6 +123,7 @@ namespace Yanshuai.Messages.Core
 
         /// <summary>会话级用量日志。为空则不记录。</summary>
         public TokenTechLog TechLog { get; set; }
+        public UsageBudgetService UsageBudget { get; set; }
 
         private Task _memoryExtractionTask = Task.CompletedTask;
         /// <summary>最近一次后台记忆抽取任务，供诊断与测试等待；UI 不需要阻塞它。</summary>
@@ -276,6 +277,22 @@ namespace Yanshuai.Messages.Core
             var apiKey = _workspace.GetApiKey(Api);
             if (Api.RequiresApiKey && string.IsNullOrEmpty(apiKey)) return FailLocal(result, "这个 Provider 还没有填密钥。");
             if (string.IsNullOrWhiteSpace(effectiveApi.Model)) return FailLocal(result, "请先获取模型列表并选择一个模型。");
+            if (UsageBudget != null && _workspace.Settings.UsageBudget != null && _workspace.Settings.UsageBudget.Enabled)
+            {
+                int outputReserve = effectiveApi.MaxOutputTokens > 0 ? effectiveApi.MaxOutputTokens
+                    : effectiveApi.ResolveMetadata(effectiveApi.Model).MaxOutputTokens;
+                if (outputReserve <= 0) outputReserve = 1024;
+                outputReserve = Math.Min(8192, Math.Max(256, outputReserve));
+                long estimatedNext = EstimateContextTokens() + TokenEstimator.Estimate(text ?? "") + outputReserve;
+                var budget = await UsageBudget.EvaluateAsync(_workspace.Settings.UsageBudget, estimatedNext, ct).ConfigureAwait(false);
+                if (budget.BlockWhenExceeded && (budget.IsExceeded || budget.WouldExceed))
+                {
+                    var failure = FailLocal(result, budget.Message);
+                    failure.ErrorCode = "budget_exceeded";
+                    return failure;
+                }
+                if (budget.IsWarning) observer?.Notice?.Invoke(budget.Message);
+            }
             _interrupted = false;
             NeedsAttention = false;
             if (attachments != null && effectiveApi.ResolveMetadata(effectiveApi.Model).Vision == false)

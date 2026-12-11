@@ -54,6 +54,8 @@ namespace Yanshuai.Messages.Ui.Pages
                 var summary = Field("汇总", GlobalUsageLog.Format(_report), true);
                 summary.IsReadOnly = true;
                 results.Children.Add(summary);
+                var budget = await S.Budget.EvaluateAsync(W.Settings.UsageBudget, 0, Lifetime.Token);
+                Text(UsageBudgetService.Format(budget), true);
                 if (_report.Records.Count > 0)
                 {
                     Section("最近请求明细");

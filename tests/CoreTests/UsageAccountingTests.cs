@@ -10,6 +10,12 @@ namespace Yanshuai.Messages.Tests
 {
     public static class UsageAccountingTests
     {
+        private sealed class FixedClock : IClock
+        {
+            public DateTimeOffset Now { get; set; }
+            public DateTimeOffset UtcNow { get { return Now; } }
+        }
+
         private sealed class UsageTransport : IHttpTransport
         {
             public readonly List<HttpRequestSpec> Requests = new List<HttpRequestSpec>();
@@ -285,6 +291,29 @@ namespace Yanshuai.Messages.Tests
                 report = global.QueryAsync(new GlobalUsageFilter(), CancellationToken.None).GetAwaiter().GetResult();
                 Check.EqualInt(2, report.ByDay.Count, "按日趋势分组");
                 Check.Contains(GlobalUsageLog.Format(report), "按日趋势", "趋势展示");
+            });
+
+            Runner.Add("用量计量", "每日预算基于本地日志与发送前估算预警和阻止", delegate
+            {
+                var now = new DateTimeOffset(2026, 12, 11, 12, 0, 0, TimeSpan.Zero);
+                var store = new InMemoryFileStore();
+                var tech = new TokenTechLog(store, NullLogger.Instance);
+                tech.AppendAsync("p", "c", new TechLogEntry { At = now.AddHours(-1), Purpose = "chat", InputTokens = 400, OutputTokens = 200 }, CancellationToken.None).GetAwaiter().GetResult();
+                tech.AppendAsync("p", "c", new TechLogEntry { At = now.AddDays(-1), Purpose = "chat", InputTokens = 900, OutputTokens = 100 }, CancellationToken.None).GetAwaiter().GetResult();
+                var service = new UsageBudgetService(new GlobalUsageLog(store, NullLogger.Instance), new FixedClock { Now = now });
+                var settings = new UsageBudgetSettings { Enabled = true, DailyTokenBudget = 1000, WarnPercent = 80, BlockWhenExceeded = true };
+                var status = service.EvaluateAsync(settings, 300, CancellationToken.None).GetAwaiter().GetResult();
+                Check.EqualInt(600, (int)status.UsedTokens, "只统计今天");
+                Check.True(status.IsWarning, "达到预警阈值");
+                Check.False(status.WouldExceed, "预计未超预算");
+                status = service.EvaluateAsync(settings, 500, CancellationToken.None).GetAwaiter().GetResult();
+                Check.True(status.WouldExceed, "预计超预算");
+                Check.Contains(status.Message, "可能超过", "提示原因");
+                settings.DailyTokenBudget = 500;
+                status = service.EvaluateAsync(settings, 0, CancellationToken.None).GetAwaiter().GetResult();
+                Check.True(status.IsExceeded, "已用超预算");
+                settings.Enabled = false;
+                Check.False(service.EvaluateAsync(settings, 0, CancellationToken.None).GetAwaiter().GetResult().Enabled, "可关闭预算");
             });
 
             Runner.Add("用量计量", "Gemini 目录保留输出上限与逐字段来源", delegate

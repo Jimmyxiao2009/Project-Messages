@@ -32,6 +32,7 @@ namespace Yanshuai.Messages.Platform
         public TokenTechLog TechLog { get; private set; }
         public ModelRequestLog ModelRequests { get; private set; }
         public GlobalUsageLog GlobalUsage { get; private set; }
+        public UsageBudgetService Budget { get; private set; }
         public TranslationService Translation { get; private set; }
         public UwpSpeechSynthesizer Speech { get; private set; }
         public TtsService Tts { get; private set; }
@@ -75,6 +76,7 @@ namespace Yanshuai.Messages.Platform
             services.TechLog = new TokenTechLog(services.Files, services.Log);
             services.ModelRequests = new ModelRequestLog(services.Files, services.Log);
             services.GlobalUsage = new GlobalUsageLog(services.Files, services.Log);
+            services.Budget = new UsageBudgetService(services.GlobalUsage, services.Clock);
             services.Translation = new TranslationService(services.Http, services.Log);
             services.Speech = new UwpSpeechSynthesizer(services.Log);
             services.Tts = new TtsService(services.Speech, services.Log, services.Http, services.Speech);
@@ -118,6 +120,7 @@ namespace Yanshuai.Messages.Platform
                 return new MountedFileStore(services.Files, WorkspaceLayout.FilesDir(profile.Slug), mounts);
             };
             services.Chat.TechLog = services.TechLog;
+            services.Chat.UsageBudget = services.Budget;
             services.Chat.ScriptRuntime = services.ScriptRuntime;
             services.Chat.ScriptHost = services.ScriptHost;
 

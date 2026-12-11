@@ -31,6 +31,22 @@ namespace Yanshuai.Messages.Ui.Pages
                 var pages = Range("PDF 最多渲染页数", settings.AttachmentMaxPages, 1, 20);
                 Text("Office 文档提取文字；PDF 扫描件转图片。图片按需装载，不写进消息 JSON。", true);
                 Save(async delegate { settings.AttachmentMaxPages = (int)pages.Value; await W.SaveSettingsAsync(); });
+            } else if (section == "budget") {
+                Title("用量预算", "我的");
+                Text("预算按本地技术日志与发送前上下文估算计算，不代表服务端余额或实际发票。", true);
+                var enabled = Toggle("启用每日预算", settings.UsageBudget.Enabled);
+                var daily = Field("每日 token 预算", settings.UsageBudget.DailyTokenBudget.ToString());
+                var warn = Range("预警阈值 %", settings.UsageBudget.WarnPercent, 10, 100, 5);
+                var block = Toggle("达到或预计超过时阻止发送", settings.UsageBudget.BlockWhenExceeded);
+                Save(async delegate {
+                    long value;
+                    if (!long.TryParse(daily.Text, out value) || value < 0) throw new ArgumentException("请输入有效的每日 token 预算。");
+                    settings.UsageBudget.Enabled = enabled.IsOn;
+                    settings.UsageBudget.DailyTokenBudget = value;
+                    settings.UsageBudget.WarnPercent = (int)warn.Value;
+                    settings.UsageBudget.BlockWhenExceeded = block.IsOn;
+                    await W.SaveSettingsAsync();
+                });
             } else if (section == "workspace") {
                 Title("工作区位置", "通用"); Text(S.Files.GetAbsolutePath(""));
                 Text("当前路径：" + S.Files.GetNativePath(""), true);
@@ -52,6 +68,7 @@ namespace Yanshuai.Messages.Ui.Pages
                     settings.ReplySound = sound.IsOn; settings.GlobalMemoryEnabled = global.IsOn; settings.HistoryPageSize = (int)pageSize.Value; await W.SaveSettingsAsync(); });
                 Link<SettingsPage>("工作区位置", "路径与索引维护", "workspace");
                 Link<GlobalUsagePage>("用量中心", "跨会话统计、筛选与导出");
+                Link<SettingsPage>("用量预算", "每日 token 预警与可选阻止", "budget");
                 Link<FolderAccessPage>("授权目录", "系统文件夹授权");
             }
         }

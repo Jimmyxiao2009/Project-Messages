@@ -661,6 +661,34 @@ namespace Yanshuai.Messages.Tests
                 }
             });
 
+            Runner.Add("端到端", "预算阻止发生在用户消息落盘与网络请求之前", delegate
+            {
+                using (var server = new FakeModelServer())
+                {
+                    var env = BuildEnv(server, false);
+                    var tech = new TokenTechLog(env.Store, NullLogger.Instance);
+                    tech.AppendAsync("test", env.Conversation.Id, new TechLogEntry
+                    {
+                        At = DateTimeOffset.UtcNow,
+                        Purpose = "chat",
+                        InputTokens = 2000,
+                        OutputTokens = 0
+                    }, CancellationToken.None).GetAwaiter().GetResult();
+                    env.Workspace.Settings.UsageBudget = new UsageBudgetSettings
+                    {
+                        Enabled = true,
+                        DailyTokenBudget = 1000,
+                        BlockWhenExceeded = true
+                    };
+                    env.Chat.UsageBudget = new UsageBudgetService(new GlobalUsageLog(env.Store, NullLogger.Instance), SystemClock.Instance);
+                    int before = env.Chat.Conversation.Messages.Count;
+                    var result = env.Chat.SendAsync("hello", null, new AgentObserver(), CancellationToken.None).GetAwaiter().GetResult();
+                    Check.Equal(AgentOutcome.Failed, result.Outcome, "预算阻止发送");
+                    Check.Equal("budget_exceeded", result.ErrorCode, "错误码明确");
+                    Check.EqualInt(before, env.Chat.Conversation.Messages.Count, "用户消息未落盘");
+                }
+            });
+
             Runner.Add("端到端", "会话标题用首句，且索引随之更新", delegate
             {
                 using (var server = new FakeModelServer())
