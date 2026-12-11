@@ -80,7 +80,7 @@ namespace Yanshuai.Messages.Ui.Pages
             _headerSave.Style = FindStyle("HeaderTextButton");
             _headerSave.VerticalAlignment = VerticalAlignment.Bottom;
             Grid.SetColumn(_headerSave, 2); header.Children.Add(_headerSave);
-            _headerSave.Click += async delegate { await Safe(async delegate { await _saveAction(); _dirty = false; Finish(); }); };
+            _headerSave.Click += async delegate { await Safe(SaveAndFinishAsync); };
             var titles = new StackPanel { VerticalAlignment = VerticalAlignment.Bottom };
             _label.Style = FindStyle("PageOverline");
             _title.Style = FindStyle("PageTitle");
@@ -201,14 +201,13 @@ namespace Yanshuai.Messages.Ui.Pages
         public virtual async void Back()
         {
             if (_working) { Status.Text = "正在处理，请稍候。"; return; }
-            await Safe(async delegate {
-                if (_dirty && _saveAction != null && !await Confirm("放弃未保存的修改？", "返回后将丢弃此表单的修改。", "放弃")) return;
-                Finish();
-            });
+            if (_dirty && _saveAction != null && !await Confirm("放弃未保存的修改？", "返回后将丢弃此表单的修改。", "放弃")) return;
+            await Safe(delegate { Finish(); return Task.CompletedTask; });
         }
 
         protected async void Go<T>(string section = null, object item = null, bool retainDraft = false) where T : Page
         {
+            if (_working) { Status.Text = "正在处理，请稍候。"; return; }
             try {
                 if (!retainDraft && _dirty && _saveAction != null && !await Confirm("放弃未保存的修改？", "离开后将丢弃此表单修改。", "放弃")) return;
                 if (!retainDraft) _dirty = false;
@@ -239,11 +238,18 @@ namespace Yanshuai.Messages.Ui.Pages
             SyncCommands();
         }
 
+        private async Task SaveAndFinishAsync()
+        {
+            if (_saveAction != null) await _saveAction();
+            _dirty = false;
+            Finish();
+        }
+
         protected void Save(Func<Task> save)
         {
             _saveAction = save;
             if (_inputPane != null && _inputPane.OccludedRect.Height > 0) _headerSave.Visibility = Visibility.Visible;
-            Command("保存", Symbol.Save, async delegate { await save(); _dirty = false; Finish(); });
+            Command("保存", Symbol.Save, delegate { return SaveAndFinishAsync(); });
             Command("取消", Symbol.Cancel, delegate { Finish(); return Task.CompletedTask; });
         }
 
