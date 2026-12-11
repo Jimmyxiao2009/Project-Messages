@@ -26,6 +26,8 @@ namespace Yanshuai.Messages.Core
         [JsonProperty("requiresApiKey")] public bool RequiresApiKey { get; set; } = true;
         [JsonProperty("model")] public string Model { get; set; } = "";
         [JsonProperty("subModel")] public string SubModel { get; set; } = "";
+        /// <summary>可选的独立嵌入模型；留空时 OpenAI 兼容端点沿用 SubModel/Model，Gemini 使用 text-embedding-004。</summary>
+        [JsonProperty("embeddingModel")] public string EmbeddingModel { get; set; } = "";
         [JsonProperty("vision")] public bool VisionEnabled { get; set; }
 
         /// <summary>0 表示按模型名查内置窗口表。</summary>

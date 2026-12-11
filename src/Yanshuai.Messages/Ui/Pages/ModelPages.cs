@@ -163,12 +163,15 @@ namespace Yanshuai.Messages.Ui.Pages
             Section("高级");
             var modelsUrl = Field("模型列表地址（可选）", draft.ModelsUrl);
             Text("留空自动推导 /v1/models；非标准部署可填写完整模型列表地址。", true);
+            var embeddingModel = Field("嵌入模型（可选）", draft.EmbeddingModel);
+            Text("用于记忆向量检索。留空时 OpenAI 兼容端点沿用副手/对话模型，Gemini 使用 text-embedding-004。", true);
             var vision = Toggle("能力未知时允许图片输入", draft.VisionEnabled);
             var headers = Field("自定义请求头（JSON）", JsonStore.Serialize(draft.CustomHeaders), true);
             var body = Field("自定义请求体（JSON）", JsonStore.Serialize(draft.CustomBody), true);
             Action collect = delegate {
                 draft.Name = Required(name); draft.Provider = (string)type.SelectedItem; draft.Url = url.Text.Trim();
                 draft.ModelsUrl = modelsUrl.Text.Trim(); draft.RequiresApiKey = requiresKey.IsOn; draft.VisionEnabled = vision.IsOn;
+                draft.EmbeddingModel = embeddingModel.Text.Trim();
                 ValidateUrl(draft.Url); ValidateUrl(draft.ModelsUrl);
                 draft.CustomHeaders = JsonObject<Dictionary<string, string>>(headers);
                 draft.CustomBody = JsonObject<Dictionary<string, object>>(body);

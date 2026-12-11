@@ -16,7 +16,9 @@ namespace Yanshuai.Messages.Tests
             public Task<HttpResponseSpec> SendAsync(HttpRequestSpec request, CancellationToken ct)
             {
                 Requests.Add(request);
-                var body = request.Url.IndexOf("embeddings", StringComparison.OrdinalIgnoreCase) >= 0
+                var body = request.Url.IndexOf(":embedContent", StringComparison.OrdinalIgnoreCase) >= 0
+                    ? "{\"embedding\":{\"values\":[0.1,0.2,0.3]},\"usageMetadata\":{\"promptTokenCount\":9}}"
+                    : request.Url.IndexOf("embeddings", StringComparison.OrdinalIgnoreCase) >= 0
                     ? "{\"data\":[{\"embedding\":[0.1,0.2,0.3]}],\"usage\":{\"prompt_tokens\":11,\"total_tokens\":11}}"
                     : "{\"choices\":[{\"message\":{\"content\":\"ok\"}}],\"usage\":{\"prompt_tokens\":7,\"completion_tokens\":3}}";
                 return Task.FromResult(new HttpResponseSpec { StatusCode = 200, Body = body, DurationMs = 12, HttpRequests = 1 });
@@ -242,6 +244,34 @@ namespace Yanshuai.Messages.Tests
                 Check.Equal("example.test", result.Host, "只保留主机名");
                 Check.True(result.RequestId.StartsWith("embedding-", StringComparison.Ordinal), "稳定请求 ID");
                 Check.Equal("https://example.test/v1/embeddings", http.Requests[0].Url, "使用原生嵌入端点");
+            });
+
+            Runner.Add("用量计量", "Gemini 使用独立原生嵌入模型与端点", delegate
+            {
+                var http = new UsageTransport();
+                var api = new ApiProfile
+                {
+                    Id = "gemini-embed-api",
+                    Provider = "gemini",
+                    Model = "gemini-2.5-flash",
+                    EmbeddingModel = "text-embedding-004",
+                    Url = "https://generativelanguage.googleapis.com/v1beta"
+                };
+                var embedder = new CloudEmbedder(http, NullLogger.Instance, delegate { return api; }, delegate { return "secret"; });
+                Check.True(embedder.IsAvailable, "Gemini 原生嵌入可用");
+                Check.Equal("gemini-embed-api:text-embedding-004", embedder.Id, "嵌入身份独立于对话模型");
+                var result = embedder.EmbedWithMetricsAsync("hello", CancellationToken.None).GetAwaiter().GetResult();
+                Check.True(result.Ok, "Gemini 嵌入成功");
+                Check.Equal("text-embedding-004", result.Model, "使用独立嵌入模型");
+                Check.EqualInt(9, result.InputTokens, "Gemini usageMetadata token");
+                Check.Equal("https://generativelanguage.googleapis.com/v1beta/models/text-embedding-004:embedContent", http.Requests[0].Url, "Gemini 原生嵌入端点");
+                Check.Equal("secret", http.Requests[0].Headers["x-goog-api-key"], "Gemini 密钥头");
+                Check.False(http.Requests[0].Headers.ContainsKey("Authorization"), "不发送 OpenAI Bearer 头");
+                var body = JObject.Parse(http.Requests[0].Body);
+                Check.Equal("models/text-embedding-004", (string)body["model"], "Gemini 模型路径名");
+                Check.Equal("hello", (string)body["content"]["parts"][0]["text"], "Gemini 内容形状");
+                api.EmbeddingModel = "";
+                Check.Equal("text-embedding-004", CloudEmbedder.SelectEmbeddingModel(api), "未配置时使用 Gemini 默认嵌入模型");
             });
 
             Runner.Add("用量计量", "记忆检索嵌入用量写入会话日志且不冒充聊天 token", delegate

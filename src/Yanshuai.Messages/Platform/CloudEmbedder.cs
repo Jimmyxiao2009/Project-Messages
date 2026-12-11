@@ -44,7 +44,7 @@ namespace Yanshuai.Messages.Platform
             {
                 if (_disabled || _http == null || _apiResolver == null) return false;
                 var api = _apiResolver();
-                return api != null && !api.IsAnthropic && !api.IsGemini;   // Gemini 原生端点与 OpenAI embeddings 不兼容
+                return api != null && !api.IsAnthropic;
             }
         }
 
@@ -56,7 +56,7 @@ namespace Yanshuai.Messages.Platform
             {
                 var api = _apiResolver != null ? _apiResolver() : null;
                 if (api == null) return "";
-                return api.Id + ":" + (string.IsNullOrEmpty(api.SubModel) ? api.Model : api.SubModel);
+                return api.Id + ":" + SelectEmbeddingModel(api);
             }
         }
 
@@ -88,7 +88,7 @@ namespace Yanshuai.Messages.Platform
                 return FinishEmbedding(result, watch);
             }
             var api = _apiResolver();
-            result.Model = !string.IsNullOrEmpty(api.SubModel) ? api.SubModel : api.Model;
+            result.Model = SelectEmbeddingModel(api);
             result.Provider = api.Provider;
             Uri host;
             if (Uri.TryCreate(api.EffectiveUrl, UriKind.Absolute, out host)) result.Host = host.Host;
@@ -99,7 +99,9 @@ namespace Yanshuai.Messages.Platform
                 return FinishEmbedding(result, watch);
             }
 
-            var url = DeriveEmbeddingsUrl(api.EffectiveUrl);
+            var url = api.IsGemini
+                ? DeriveGeminiEmbeddingUrl(api.EffectiveUrl, result.Model)
+                : DeriveEmbeddingsUrl(api.EffectiveUrl);
             if (string.IsNullOrEmpty(url))
             {
                 result.ErrorCode = "invalid_endpoint";
@@ -107,7 +109,15 @@ namespace Yanshuai.Messages.Platform
             }
 
             var model = result.Model;
-            if (!(string.Equals(model, "text-embedding-3-small", StringComparison.OrdinalIgnoreCase) ||
+            if (api.IsGemini)
+            {
+                if (model.IndexOf("embed", StringComparison.OrdinalIgnoreCase) < 0)
+                {
+                    result.ErrorCode = "unsupported_model";
+                    return FinishEmbedding(result, watch);
+                }
+            }
+            else if (!(string.Equals(model, "text-embedding-3-small", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(model, "text-embedding-3-large", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(model, "text-embedding-ada-002", StringComparison.OrdinalIgnoreCase) ||
                 model.IndexOf("embedding", StringComparison.OrdinalIgnoreCase) >= 0 ||
@@ -117,11 +127,20 @@ namespace Yanshuai.Messages.Platform
                 return FinishEmbedding(result, watch);
             }
 
-            var body = new JObject
-            {
-                ["model"] = model,
-                ["input"] = TextUtil.Truncate(text, 4000)
-            };
+            var body = api.IsGemini
+                ? new JObject
+                {
+                    ["model"] = model.StartsWith("models/", StringComparison.OrdinalIgnoreCase) ? model : "models/" + model,
+                    ["content"] = new JObject
+                    {
+                        ["parts"] = new JArray(new JObject { ["text"] = TextUtil.Truncate(text, 4000) })
+                    }
+                }
+                : new JObject
+                {
+                    ["model"] = model,
+                    ["input"] = TextUtil.Truncate(text, 4000)
+                };
 
             var spec = new HttpRequestSpec
             {
@@ -130,7 +149,8 @@ namespace Yanshuai.Messages.Platform
                 Body = body.ToString(),
                 TimeoutSeconds = 30
             };
-            spec.AddHeader("Authorization", "Bearer " + key);
+            if (api.IsGemini) spec.AddHeader("x-goog-api-key", key);
+            else spec.AddHeader("Authorization", "Bearer " + key);
             spec.AddHeader("Content-Type", "application/json");
             if (api.CustomHeaders != null)
                 foreach (var header in api.CustomHeaders) spec.AddHeader(header.Key, header.Value);
@@ -140,7 +160,7 @@ namespace Yanshuai.Messages.Platform
                 foreach (var property in extra.Properties())
                 {
                     if (string.Equals(property.Name, "model", StringComparison.OrdinalIgnoreCase) ||
-                        string.Equals(property.Name, "input", StringComparison.OrdinalIgnoreCase)) continue;
+                        string.Equals(property.Name, api.IsGemini ? "content" : "input", StringComparison.OrdinalIgnoreCase)) continue;
                     body[property.Name] = property.Value.DeepClone();
                 }
                 spec.Body = body.ToString();
@@ -184,6 +204,13 @@ namespace Yanshuai.Messages.Platform
             }
         }
 
+        public static string SelectEmbeddingModel(ApiProfile api)
+        {
+            if (!string.IsNullOrWhiteSpace(api.EmbeddingModel)) return api.EmbeddingModel.Trim();
+            if (api.IsGemini) return "text-embedding-004";
+            return string.IsNullOrEmpty(api.SubModel) ? api.Model : api.SubModel;
+        }
+
         private static EmbeddingCallResult FinishEmbedding(EmbeddingCallResult result, Stopwatch watch)
         {
             watch.Stop();
@@ -198,12 +225,18 @@ namespace Yanshuai.Messages.Platform
             {
                 var root = JObject.Parse(body);
                 var usage = root["usage"];
-                if (usage == null) return 0;
-                int value;
-                if (int.TryParse((string)usage["prompt_tokens"], NumberStyles.Integer, CultureInfo.InvariantCulture, out value)) return value;
-                if (int.TryParse((string)usage["promptTokens"], NumberStyles.Integer, CultureInfo.InvariantCulture, out value)) return value;
-                if (int.TryParse((string)usage["total_tokens"], NumberStyles.Integer, CultureInfo.InvariantCulture, out value)) return value;
-                if (int.TryParse((string)usage["totalTokens"], NumberStyles.Integer, CultureInfo.InvariantCulture, out value)) return value;
+                if (usage != null)
+                {
+                    int value;
+                    if (int.TryParse((string)usage["prompt_tokens"], NumberStyles.Integer, CultureInfo.InvariantCulture, out value)) return value;
+                    if (int.TryParse((string)usage["promptTokens"], NumberStyles.Integer, CultureInfo.InvariantCulture, out value)) return value;
+                    if (int.TryParse((string)usage["total_tokens"], NumberStyles.Integer, CultureInfo.InvariantCulture, out value)) return value;
+                    if (int.TryParse((string)usage["totalTokens"], NumberStyles.Integer, CultureInfo.InvariantCulture, out value)) return value;
+                }
+                int metadataValue;
+                var metadata = root["usageMetadata"];
+                if (int.TryParse((string)metadata?["promptTokenCount"], NumberStyles.Integer, CultureInfo.InvariantCulture, out metadataValue)) return metadataValue;
+                if (int.TryParse((string)metadata?["totalTokenCount"], NumberStyles.Integer, CultureInfo.InvariantCulture, out metadataValue)) return metadataValue;
             }
             catch (Exception) { }
             return 0;
@@ -220,6 +253,28 @@ namespace Yanshuai.Messages.Platform
                 _disabled = true;
                 if (_log != null) _log.Log(LogLevel.Info, "embed", "已停用向量检索，改用关键词检索");
             }
+        }
+
+        public static string DeriveGeminiEmbeddingUrl(string configuredUrl, string model)
+        {
+            var url = string.IsNullOrWhiteSpace(configuredUrl) ? GeminiChatProvider.DefaultBase : configuredUrl.Trim();
+            url = url.TrimEnd('/');
+            var safeModel = string.IsNullOrWhiteSpace(model) ? "text-embedding-004" : model.Trim();
+            if (safeModel.StartsWith("models/", StringComparison.OrdinalIgnoreCase)) safeModel = safeModel.Substring(7);
+            if (url.IndexOf("{model}", StringComparison.OrdinalIgnoreCase) >= 0)
+                return ReplaceIgnoreCase(url, "{model}", safeModel) + ":embedContent";
+            foreach (var suffix in new[] { ":streamGenerateContent", ":generateContent", ":embedContent" })
+                if (url.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)) { url = url.Substring(0, url.Length - suffix.Length); break; }
+            int modelsIndex = url.IndexOf("/models/", StringComparison.OrdinalIgnoreCase);
+            if (modelsIndex >= 0) url = url.Substring(0, modelsIndex + "/models".Length);
+            else if (!url.EndsWith("/models", StringComparison.OrdinalIgnoreCase)) url += "/models";
+            return url + "/" + safeModel + ":embedContent";
+        }
+
+        private static string ReplaceIgnoreCase(string text, string oldValue, string newValue)
+        {
+            int index = text.IndexOf(oldValue, StringComparison.OrdinalIgnoreCase);
+            return index < 0 ? text : text.Substring(0, index) + newValue + text.Substring(index + oldValue.Length);
         }
 
         /// <summary>/v1/chat/completions → /v1/embeddings</summary>
@@ -261,6 +316,10 @@ namespace Yanshuai.Messages.Platform
                 if (array == null)
                 {
                     array = root["embedding"] as JArray;
+                }
+                if (array == null && root["embedding"] is JObject)
+                {
+                    array = ((JObject)root["embedding"])["values"] as JArray;
                 }
                 if (array == null) return null;
 
