@@ -28,6 +28,7 @@ namespace Yanshuai.Messages.Core
         private readonly List<Profile> _profiles = new List<Profile>();
         private readonly Dictionary<string, ConversationIndex> _indexCache =
             new Dictionary<string, ConversationIndex>(StringComparer.Ordinal);
+        private readonly SemaphoreSlim _indexWriteLock = new SemaphoreSlim(1, 1);
 
         public Workspace(IFileStore store, ISecretStore secrets, ILogger log, IClock clock)
         {
@@ -280,7 +281,7 @@ namespace Yanshuai.Messages.Core
                     await _store.MoveAsync(file, destination).ConfigureAwait(false);
                 }
 
-                _indexCache.Remove(profile.Slug);
+                lock (_indexCache) _indexCache.Remove(profile.Slug);
                 _profiles.Remove(profile);
                 TouchData();
                 return true;
@@ -310,7 +311,10 @@ namespace Yanshuai.Messages.Core
             if (!forceReload)
             {
                 ConversationIndex cached;
-                if (_indexCache.TryGetValue(slug, out cached)) return cached;
+                lock (_indexCache)
+                {
+                    if (_indexCache.TryGetValue(slug, out cached)) return cached;
+                }
             }
 
             var index = await JsonStore.TryReadAsync<ConversationIndex>(
@@ -318,7 +322,7 @@ namespace Yanshuai.Messages.Core
                 ?? new ConversationIndex();
 
             if (index.Entries == null) index.Entries = new List<ConversationIndexEntry>();
-            _indexCache[slug] = index;
+            lock (_indexCache) _indexCache[slug] = index;
             return index;
         }
 
@@ -371,6 +375,18 @@ namespace Yanshuai.Messages.Core
             if (updateIndex) await UpdateConversationIndexAsync(slug, conversation).ConfigureAwait(false);
         }
 
+        private async Task WriteIndexAsync(string slug, ConversationIndex index)
+        {
+            await _indexWriteLock.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                await AtomicFile.WriteAsync(_store, WorkspaceLayout.ConversationIndexFile(slug),
+                    JsonStore.Serialize(index)).ConfigureAwait(false);
+                lock (_indexCache) _indexCache[slug] = index;
+            }
+            finally { _indexWriteLock.Release(); }
+        }
+
         internal async Task UpdateConversationIndexAsync(string slug, Conversation conversation)
         {
             var index = await LoadIndexAsync(slug, false).ConfigureAwait(false);
@@ -387,8 +403,7 @@ namespace Yanshuai.Messages.Core
                 Tokens = conversation.TotalInputTokens + conversation.TotalOutputTokens
             });
 
-            await AtomicFile.WriteAsync(_store, WorkspaceLayout.ConversationIndexFile(slug),
-                JsonStore.Serialize(index)).ConfigureAwait(false);
+            await WriteIndexAsync(slug, index).ConfigureAwait(false);
             TouchData();
         }
 
@@ -403,8 +418,7 @@ namespace Yanshuai.Messages.Core
             var index = await LoadIndexAsync(slug, false).ConfigureAwait(false);
             if (index.Remove(conversationId))
             {
-                await AtomicFile.WriteAsync(_store, WorkspaceLayout.ConversationIndexFile(slug),
-                    JsonStore.Serialize(index)).ConfigureAwait(false);
+                await WriteIndexAsync(slug, index).ConfigureAwait(false);
             }
             TouchData();
         }
@@ -421,8 +435,7 @@ namespace Yanshuai.Messages.Core
             entry.Running = running;
             entry.Failed = failed;
 
-            await AtomicFile.WriteAsync(_store, WorkspaceLayout.ConversationIndexFile(slug),
-                JsonStore.Serialize(index)).ConfigureAwait(false);
+            await WriteIndexAsync(slug, index).ConfigureAwait(false);
             TouchData();
         }
 
@@ -474,7 +487,7 @@ namespace Yanshuai.Messages.Core
         /// </summary>
         public async Task ReloadAsync()
         {
-            _indexCache.Clear();
+            lock (_indexCache) _indexCache.Clear();
             await InitializeAsync().ConfigureAwait(false);
         }
 

@@ -583,6 +583,27 @@ namespace Yanshuai.Messages.Tests
                 }
             });
 
+            Runner.Add("端到端", "并发更新会话索引不丢失条目", delegate
+            {
+                var store = new InMemoryFileStore();
+                var workspace = new Workspace(store, new InMemorySecretStore(), NullLogger.Instance, SystemClock.Instance);
+                workspace.InitializeAsync().GetAwaiter().GetResult();
+                var profile = workspace.CreateProfileAsync("p", null).GetAwaiter().GetResult();
+                var first = workspace.CreateConversation(profile, "first");
+                var second = workspace.CreateConversation(profile, "second");
+                workspace.SaveConversationAsync(profile.Slug, first).GetAwaiter().GetResult();
+                workspace.SaveConversationAsync(profile.Slug, second).GetAwaiter().GetResult();
+                var updates = new Task[40];
+                for (int i = 0; i < updates.Length; i++)
+                {
+                    int turn = i;
+                    updates[i] = workspace.MarkConversationStateAsync(profile.Slug, turn % 2 == 0 ? first.Id : second.Id, false, false, false);
+                }
+                Task.WhenAll(updates).GetAwaiter().GetResult();
+                var entries = workspace.ListConversationsAsync(profile.Slug, false).GetAwaiter().GetResult();
+                Check.EqualInt(2, entries.Count, "两个会话都保留");
+            });
+
             Runner.Add("端到端", "发送期间索引标记运行中且结束后清理", delegate
             {
                 using (var server = new FakeModelServer())
