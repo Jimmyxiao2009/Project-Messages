@@ -181,6 +181,12 @@ namespace Yanshuai.Messages.Core
         public string ReasoningState { get; set; } = "";
         public List<ToolCallRequest> ToolCalls { get; set; }
         public UsageInfo Usage { get; set; }
+        /// <summary>请求实际耗时；Provider 返回后填写，供请求级日志聚合。</summary>
+        public long DurationMs { get; set; }
+        /// <summary>流式首字延迟；没有流式内容时为 0。</summary>
+        public long FirstTokenMs { get; set; }
+        /// <summary>本次完成请求实际发出的 HTTP 次数（含重试）。</summary>
+        public int HttpRequests { get; set; }
 
         public ChatResult()
         {

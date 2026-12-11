@@ -139,6 +139,10 @@ namespace Yanshuai.Messages.Core
 
         /// <summary>仅在请求 ExpectBinary 且响应成功时填充。</summary>
         public byte[] BodyBytes { get; set; }
+        /// <summary>传输层测得的请求耗时；Mock 可填 0 表示未测量。</summary>
+        public long DurationMs { get; set; }
+        /// <summary>完成本次逻辑请求实际发出的 HTTP 次数；普通传输为 1，Provider 重试会覆盖。</summary>
+        public int HttpRequests { get; set; } = 1;
 
         public bool IsSuccess
         {

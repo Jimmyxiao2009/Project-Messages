@@ -124,6 +124,34 @@ namespace Yanshuai.Messages.Tests
         // ═════════════ 回合后任务 ═════════════
         private static void RegisterFollowUps()
         {
+            Runner.Add("回复建议", "副手用量保留模型来源耗时和请求 ID", delegate
+            {
+                Workspace workspace; Profile profile; InMemoryFileStore store;
+                var http = new ScriptedHttp();
+                http.Enqueue(Completion("[\"好\"]"));
+                var chat = BuildChat(http, out workspace, out profile, out store);
+                var log = new TokenTechLog(store, NullLogger.Instance);
+                chat.TechLog = log;
+                workspace.Settings.ReplySuggestions = true;
+                workspace.Settings.AiTitles = false;
+                workspace.Settings.AssistantModel = new ModelRef { ApiProfileId = "cheap", Model = "mini" };
+                var conversation = workspace.CreateConversation(profile, "x");
+                conversation.Messages.Add(new Message { Role = MessageRole.Assistant, Content = "嗨", IsFinal = true });
+                chat.OpenProfileAsync(profile).GetAwaiter().GetResult();
+                chat.OpenConversationAsync(conversation).GetAwaiter().GetResult();
+                chat.RunFollowUpsAsync(CancellationToken.None).GetAwaiter().GetResult();
+                var entries = log.ReadAsync(profile.Slug, conversation.Id, 10, CancellationToken.None).GetAwaiter().GetResult();
+                Check.EqualInt(1, entries.Count, "一条副手用量");
+                Check.Equal("mini", entries[0].Model, "保留实际副手模型");
+                Check.Equal("assistant", entries[0].Purpose, "用途为副手");
+                Check.EqualInt(8, entries[0].InputTokens, "输入用量");
+                Check.EqualInt(2, entries[0].OutputTokens, "输出用量");
+                Check.EqualInt(7, (int)entries[0].DurationMs, "请求耗时");
+                Check.EqualInt(7, (int)entries[0].FirstTokenMs, "首字耗时");
+                Check.Contains(entries[0].RequestId, "assistant-", "稳定请求 ID");
+                Check.EqualInt(0, entries[0].Turn, "不冒充用户轮次");
+            });
+
             Runner.Add("回复建议", "回合后用副手模型起标题并生成建议，落盘", delegate
             {
                 Workspace workspace; Profile profile; InMemoryFileStore store;
@@ -340,9 +368,10 @@ namespace Yanshuai.Messages.Tests
         {
             var body = new JObject
             {
-                ["choices"] = new JArray(new JObject { ["message"] = new JObject { ["role"] = "assistant", ["content"] = content }, ["finish_reason"] = "stop" })
+                ["choices"] = new JArray(new JObject { ["message"] = new JObject { ["role"] = "assistant", ["content"] = content }, ["finish_reason"] = "stop" }),
+                ["usage"] = new JObject { ["prompt_tokens"] = 8, ["completion_tokens"] = 2 }
             };
-            return new HttpResponseSpec { StatusCode = 200, Body = body.ToString(), ContentType = "application/json" };
+            return new HttpResponseSpec { StatusCode = 200, Body = body.ToString(), ContentType = "application/json", DurationMs = 7, HttpRequests = 1 };
         }
 
         private static HttpResponseSpec Audio()

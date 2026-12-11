@@ -25,8 +25,19 @@ namespace Yanshuai.Messages.Core
             try
             {
                 var response = await ProviderHttp.SendWithRetryAsync(_http, spec, _log, ct).ConfigureAwait(false);
-                if (!response.IsSuccess) return ProviderErrors.FromStatus(response.StatusCode, response.Body);
-                return ParseResponse(response.Body);
+                if (!response.IsSuccess)
+                {
+                    var failure = ProviderErrors.FromStatus(response.StatusCode, response.Body);
+                    failure.DurationMs = response.DurationMs;
+                    failure.FirstTokenMs = response.DurationMs;
+                    failure.HttpRequests = response.HttpRequests;
+                    return failure;
+                }
+                var parsed = ParseResponse(response.Body);
+                parsed.DurationMs = response.DurationMs;
+                parsed.FirstTokenMs = response.DurationMs;
+                parsed.HttpRequests = response.HttpRequests;
+                return parsed;
             }
             catch (OperationCanceledException) { throw; }
             catch (ProviderNetworkException ex) { return ChatResult.Fail("network", "网络请求失败（" + ex.Reason + "）。"); }
@@ -43,6 +54,9 @@ namespace Yanshuai.Messages.Core
             var calls = new Dictionary<string, ToolBuffer>(StringComparer.Ordinal);
             JObject completed = null;
             bool aborted = false;
+            bool firstToken = true;
+            long firstTokenMs = 0;
+            var stopwatch = System.Diagnostics.Stopwatch.StartNew();
             try
             {
                 await _http.StreamLinesAsync(spec, delegate (string line)
@@ -63,12 +77,14 @@ namespace Yanshuai.Messages.Core
                     if (type == "response.output_text.delta")
                     {
                         string delta = (string)payload["delta"] ?? "";
+                        if (delta.Length > 0 && firstToken) { firstToken = false; firstTokenMs = stopwatch.ElapsedMilliseconds; }
                         acc.AppendContent(delta);
                         if (delta.Length > 0) onChunk?.Invoke(new StreamChunk { ContentDelta = delta });
                     }
                     else if (type == "response.reasoning_summary_text.delta" || type == "response.reasoning_text.delta")
                     {
                         string delta = (string)payload["delta"] ?? "";
+                        if (delta.Length > 0 && firstToken) { firstToken = false; firstTokenMs = stopwatch.ElapsedMilliseconds; }
                         acc.AppendReasoning(delta);
                         if (delta.Length > 0) onChunk?.Invoke(new StreamChunk { ReasoningDelta = delta });
                     }
@@ -127,6 +143,9 @@ namespace Yanshuai.Messages.Core
             if (completed != null)
             {
                 var parsed = ParseResponseJson(completed);
+                parsed.DurationMs = stopwatch.ElapsedMilliseconds;
+                parsed.FirstTokenMs = firstTokenMs;
+                parsed.HttpRequests = 1;
                 if (!parsed.Ok && parsed.ErrorCode == "empty" && (!string.IsNullOrEmpty(acc.Content) || !string.IsNullOrEmpty(acc.Reasoning)))
                 {
                     parsed.Ok = true;
@@ -137,7 +156,8 @@ namespace Yanshuai.Messages.Core
                 }
                 return parsed;
             }
-            var result = new ChatResult { Ok = true, Content = acc.Content, Reasoning = acc.Reasoning };
+            var result = new ChatResult { Ok = true, Content = acc.Content, Reasoning = acc.Reasoning,
+                DurationMs = stopwatch.ElapsedMilliseconds, FirstTokenMs = firstTokenMs, HttpRequests = 1 };
             foreach (var buffer in calls.Values)
                 result.ToolCalls.Add(new ToolCallRequest
                 {
@@ -145,7 +165,11 @@ namespace Yanshuai.Messages.Core
                     ArgumentsJson = buffer.Arguments.Length == 0 ? "{}" : ToolArguments.RepairTruncated(buffer.Arguments.ToString())
                 });
             if (string.IsNullOrEmpty(result.Content) && result.ToolCalls.Count == 0)
-                return ChatResult.Fail("empty", "服务端返回了空内容。");
+            {
+                result.Ok = false;
+                result.ErrorCode = "empty";
+                result.ErrorMessage = "服务端返回了空内容。";
+            }
             return result;
         }
 

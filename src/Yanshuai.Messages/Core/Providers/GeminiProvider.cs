@@ -122,10 +122,18 @@ namespace Yanshuai.Messages.Core
 
             if (!response.IsSuccess)
             {
-                return ProviderErrors.FromStatus(response.StatusCode, response.Body);
+                var failure = ProviderErrors.FromStatus(response.StatusCode, response.Body);
+                failure.DurationMs = response.DurationMs;
+                failure.FirstTokenMs = response.DurationMs;
+                failure.HttpRequests = response.HttpRequests;
+                return failure;
             }
 
-            return ParseResponse(response.Body);
+            var parsed = ParseResponse(response.Body);
+            parsed.DurationMs = response.DurationMs;
+            parsed.FirstTokenMs = response.DurationMs;
+            parsed.HttpRequests = response.HttpRequests;
+            return parsed;
         }
 
         // ═════════════════════════════════════════════════════════════════
@@ -139,6 +147,9 @@ namespace Yanshuai.Messages.Core
             var parser = new SseParser();
             var toolCalls = new List<ToolCallRequest>();
             bool aborted = false;
+            bool firstToken = true;
+            long firstTokenMs = 0;
+            var stopwatch = System.Diagnostics.Stopwatch.StartNew();
 
             HttpRequestSpec spec;
             try
@@ -195,6 +206,7 @@ namespace Yanshuai.Messages.Core
                             var value = text.Value<string>();
                             if (!string.IsNullOrEmpty(value))
                             {
+                                if (firstToken) { firstToken = false; firstTokenMs = stopwatch.ElapsedMilliseconds; }
                                 if ((bool?)part["thought"] == true)
                                 {
                                     acc.AppendReasoning(value);
@@ -247,10 +259,15 @@ namespace Yanshuai.Messages.Core
             result.Content = acc.Content;
             result.Reasoning = acc.Reasoning;
             result.ToolCalls = toolCalls;
+            result.DurationMs = stopwatch.ElapsedMilliseconds;
+            result.FirstTokenMs = firstTokenMs;
+            result.HttpRequests = 1;
 
             if (string.IsNullOrEmpty(result.Content) && result.ToolCalls.Count == 0)
             {
-                return ChatResult.Fail("empty", "服务端返回了空内容。");
+                result.Ok = false;
+                result.ErrorCode = "empty";
+                result.ErrorMessage = "服务端返回了空内容。";
             }
             return result;
         }

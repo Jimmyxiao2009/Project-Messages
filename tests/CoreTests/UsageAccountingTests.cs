@@ -18,7 +18,7 @@ namespace Yanshuai.Messages.Tests
                 var body = request.Url.IndexOf("embeddings", StringComparison.OrdinalIgnoreCase) >= 0
                     ? "{\"data\":[{\"embedding\":[0.1,0.2,0.3]}]}"
                     : "{\"choices\":[{\"message\":{\"content\":\"ok\"}}],\"usage\":{\"prompt_tokens\":7,\"completion_tokens\":3}}";
-                return Task.FromResult(new HttpResponseSpec { StatusCode = 200, Body = body });
+                return Task.FromResult(new HttpResponseSpec { StatusCode = 200, Body = body, DurationMs = 12, HttpRequests = 1 });
             }
             public Task StreamLinesAsync(HttpRequestSpec request, Func<string, bool> onLine, CancellationToken ct)
             {
@@ -92,17 +92,33 @@ namespace Yanshuai.Messages.Tests
                 Check.EqualInt(3, result.Usage.OutputTokens, "最终结果保留用量");
             });
 
+            Runner.Add("用量计量", "Provider 请求耗时与重试次数进入请求级记录", delegate
+            {
+                var http = new UsageTransport();
+                var provider = new OpenAiChatProvider(http, NullLogger.Instance);
+                var request = new ChatRequest { Api = new ApiProfile { Model = "gpt-4o" }, RequestId = "req-timing" };
+                request.Turns.Add(ChatTurn.User("hi"));
+                var result = provider.CompleteAsync(request, CancellationToken.None).GetAwaiter().GetResult();
+                Check.EqualInt(12, (int)result.DurationMs, "非流式耗时");
+                Check.EqualInt(12, (int)result.FirstTokenMs, "非流式首字按完整响应计");
+                Check.EqualInt(1, result.HttpRequests, "HTTP 次数");
+            });
+
             Runner.Add("用量计量", "TokenTechLog 追加不读回整文件且汇总区分主对话与副手", delegate
             {
                 var store = new InMemoryFileStore();
                 var log = new TokenTechLog(store, NullLogger.Instance);
-                log.AppendAsync("p", "c", new TechLogEntry { Turn = 1, Model = "main", InputTokens = 10, OutputTokens = 5, ModelCalls = 1 }, CancellationToken.None).GetAwaiter().GetResult();
+                log.AppendAsync("p", "c", new TechLogEntry { Turn = 1, Model = "main", InputTokens = 10, OutputTokens = 5, ModelCalls = 1,
+                    FirstTokenMs = 120, DurationMs = 800, HttpRequests = 2, Error = "partial" }, CancellationToken.None).GetAwaiter().GetResult();
                 log.AppendAsync("p", "c", new TechLogEntry { Model = "assistant", InputTokens = 4, OutputTokens = 2, ModelCalls = 1, Purpose = "assistant" }, CancellationToken.None).GetAwaiter().GetResult();
                 var summary = log.SummarizeAsync("p", "c", CancellationToken.None).GetAwaiter().GetResult();
                 Check.EqualInt(1, summary.Turns, "副手请求不冒充用户轮次");
                 Check.EqualInt(14, summary.InputTokens, "主副手输入都计入总量");
                 Check.EqualInt(7, summary.OutputTokens, "主副手输出都计入总量");
                 Check.EqualInt(1, summary.AssistantCalls, "副手调用单独计数");
+                Check.EqualInt(1, summary.PartialTurns, "部分完成单独统计");
+                Check.EqualInt(120, (int)summary.AverageFirstTokenMs, "首字延迟进入摘要");
+                Check.Contains(TokenTechLog.Format(summary, new List<TechLogEntry>()), "平均首字：120 ms", "摘要展示首字延迟");
                 Check.True(log.ReadAsync("p", "c", 10, CancellationToken.None).GetAwaiter().GetResult().Count == 2, "两行均保留");
             });
 

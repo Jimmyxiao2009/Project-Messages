@@ -63,6 +63,8 @@ namespace Yanshuai.Messages.Core
 
         /// <summary>是否流式。</summary>
         [JsonProperty("stream")] public bool Stream { get; set; }
+        /// <summary>逻辑请求实际发出的 HTTP 次数（含重试）。</summary>
+        [JsonProperty("httpRequests")] public int HttpRequests { get; set; }
     }
 
     public sealed class TechLogSummary
@@ -82,6 +84,10 @@ namespace Yanshuai.Messages.Core
         public int EstimatedTurns { get; set; }
         public int FailedTurns { get; set; }
         public int SavedTokens { get; set; }
+        public int PartialTurns { get; set; }
+        public long FirstTokenTotalMs { get; set; }
+        public int TimedTurns { get; set; }
+        public double AverageFirstTokenMs { get { return TimedTurns > 0 ? FirstTokenTotalMs / (double)TimedTurns : 0; } }
 
         /// <summary>平均每轮 token，用来判断上下文是不是在悄悄膨胀。</summary>
         public int AverageTokensPerTurn
@@ -221,7 +227,13 @@ namespace Yanshuai.Messages.Core
                 summary.SearchResults += entry.SearchResults;
                 summary.SavedTokens += entry.SavedTokens;
                 if (entry.Estimated) summary.EstimatedTurns++;
+                if (string.Equals(entry.Error, "partial", StringComparison.OrdinalIgnoreCase)) summary.PartialTurns++;
                 if (!string.IsNullOrEmpty(entry.Error)) summary.FailedTurns++;
+                if (entry.FirstTokenMs > 0)
+                {
+                    summary.FirstTokenTotalMs += entry.FirstTokenMs;
+                    summary.TimedTurns++;
+                }
             }
 
             return summary;
@@ -264,6 +276,8 @@ namespace Yanshuai.Messages.Core
                 sb.Append("联网搜索：").Append(summary.SearchQueries).Append(" 次，HTTP ")
                   .Append(summary.SearchHttpRequests).Append(" 次，结果 ").Append(summary.SearchResults).Append(" 条\n");
             sb.Append("总耗时：").Append(summary.TotalSeconds).Append(" 秒\n");
+            if (summary.TimedTurns > 0)
+                sb.Append("平均首字：").Append(summary.AverageFirstTokenMs.ToString("0", CultureInfo.InvariantCulture)).Append(" ms\n");
 
             if (summary.EstimatedTurns > 0)
             {
@@ -277,6 +291,8 @@ namespace Yanshuai.Messages.Core
             {
                 sb.Append("失败轮次：").Append(summary.FailedTurns).Append('\n');
             }
+            if (summary.PartialTurns > 0)
+                sb.Append("部分完成轮次：").Append(summary.PartialTurns).Append('\n');
 
             if (entries != null && entries.Count > 0)
             {
@@ -292,6 +308,8 @@ namespace Yanshuai.Messages.Core
                     sb.Append((entry.DurationMs / 1000.0).ToString("0.0", CultureInfo.InvariantCulture)).Append("s");
                     if (entry.Estimated) sb.Append("  (估算)");
                     if (!string.IsNullOrEmpty(entry.Error)) sb.Append("  [").Append(entry.Error).Append(']');
+                    if (entry.FirstTokenMs > 0)
+                        sb.Append("  首字 ").Append(entry.FirstTokenMs).Append("ms");
                     sb.Append('\n');
                 }
             }

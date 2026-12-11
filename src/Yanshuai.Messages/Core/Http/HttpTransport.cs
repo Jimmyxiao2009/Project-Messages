@@ -106,6 +106,7 @@ namespace Yanshuai.Messages.Core
         public async Task<HttpResponseSpec> SendAsync(HttpRequestSpec request, CancellationToken ct)
         {
             var client = PickClient(request != null ? request.Url : null, request == null || request.FollowRedirects);
+            var started = System.Diagnostics.Stopwatch.StartNew();
 
             using (var linked = CreateLinkedToken(request, ct))
             using (var message = BuildMessage(request))
@@ -151,7 +152,9 @@ namespace Yanshuai.Messages.Core
                             Body = body,
                             BodyBytes = bytes,
                             ContentType = contentType,
-                            Headers = headers
+                            Headers = headers,
+                            DurationMs = started.ElapsedMilliseconds,
+                            HttpRequests = 1
                         };
                     }
                 }

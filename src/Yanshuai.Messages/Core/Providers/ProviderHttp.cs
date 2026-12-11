@@ -51,6 +51,8 @@ namespace Yanshuai.Messages.Core
             CancellationToken ct)
         {
             int attempt = 0;
+            int requests = 0;
+            long durationMs = 0;
             while (true)
             {
                 attempt++;
@@ -59,6 +61,9 @@ namespace Yanshuai.Messages.Core
                 try
                 {
                     var response = await http.SendAsync(spec, ct).ConfigureAwait(false);
+                    requests++;
+                    durationMs += response != null ? response.DurationMs : 0;
+                    response.HttpRequests = requests;
 
                     if (ProviderErrors.IsRetryable(response.StatusCode) && attempt < MaxAttempts)
                     {
@@ -71,7 +76,7 @@ namespace Yanshuai.Messages.Core
                         continue;
                     }
 
-                    return response;
+                    return WithRequestStats(response, durationMs, requests);
                 }
                 catch (OperationCanceledException)
                 {
@@ -94,6 +99,16 @@ namespace Yanshuai.Messages.Core
                     await BackoffAsync(attempt, ct).ConfigureAwait(false);
                 }
             }
+        }
+
+        private static HttpResponseSpec WithRequestStats(HttpResponseSpec response, long durationMs, int requests)
+        {
+            if (response != null)
+            {
+                response.DurationMs = durationMs;
+                response.HttpRequests = requests;
+            }
+            return response;
         }
 
         private static Task BackoffAsync(int attempt, CancellationToken ct)

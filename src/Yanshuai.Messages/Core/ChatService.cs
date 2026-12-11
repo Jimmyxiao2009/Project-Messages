@@ -418,17 +418,20 @@ namespace Yanshuai.Messages.Core
                     {
                         At = startedAt,
                         Turn = TurnCounter,
-                        Model = effectiveApi != null ? effectiveApi.Model : "",
-                        Provider = effectiveApi != null ? effectiveApi.Provider : "",
-                        Host = HostOf(effectiveApi),
+                        Model = usage.Model,
+                        Provider = usage.Provider,
+                        Host = usage.Host,
                         InputTokens = usage.InputTokens,
                         OutputTokens = usage.OutputTokens,
                         CachedTokens = usage.CachedTokens,
                         Estimated = usage.Estimated,
-                        DurationMs = 0,
+                        DurationMs = usage.DurationMs,
+                        FirstTokenMs = usage.FirstTokenMs,
+                        HttpRequests = usage.HttpRequests,
                         ModelCalls = 1,
                         RequestId = usage.RequestId,
-                        Purpose = usage.Purpose
+                        Purpose = usage.Purpose,
+                        Error = usage.ErrorCode
                     }, CancellationToken.None).ConfigureAwait(false);
                 }
             }
@@ -483,6 +486,8 @@ namespace Yanshuai.Messages.Core
                 Compressed = compressed,
                 SavedTokens = savedTokens,
                 Error = result.Outcome == AgentOutcome.Failed ? result.ErrorCode : "",
+                FirstTokenMs = result.UsageRecords != null ? FirstTokenOf(result.UsageRecords) : 0,
+                HttpRequests = result.UsageRecords != null ? HttpRequestsOf(result.UsageRecords) : 0,
                 // 有工具时走的是非流式路径（需要完整 tool_calls），没有才流式
                 Stream = result.ToolCalls == 0
             };
@@ -499,6 +504,24 @@ namespace Yanshuai.Messages.Core
             {
                 _log.Log(LogLevel.Warning, "techlog", "记录用量失败：" + ex.GetType().Name);
             }
+        }
+
+        private static long FirstTokenOf(List<UsageInfo> records)
+        {
+            long total = 0;
+            if (records == null) return total;
+            foreach (var record in records)
+                if (record != null && record.Purpose == "chat" && record.FirstTokenMs > 0) total += record.FirstTokenMs;
+            return total;
+        }
+
+        private static int HttpRequestsOf(List<UsageInfo> records)
+        {
+            int total = 0;
+            if (records == null) return total;
+            foreach (var record in records)
+                if (record != null && record.Purpose == "chat") total += record.HttpRequests;
+            return total;
         }
 
         /// <summary>
@@ -1024,13 +1047,16 @@ namespace Yanshuai.Messages.Core
                 await TechLog.AppendAsync(slug, conversationId, new TechLogEntry
                 {
                     At = _clock.UtcNow,
-                    Model = "",
-                    Provider = "",
+                    Model = usage.Model,
+                    Provider = usage.Provider,
+                    Host = usage.Host,
                     InputTokens = usage.InputTokens,
                     OutputTokens = usage.OutputTokens,
                     CachedTokens = usage.CachedTokens,
                     Estimated = usage.Estimated,
-                    DurationMs = 0,
+                    DurationMs = usage.DurationMs,
+                    FirstTokenMs = usage.FirstTokenMs,
+                    HttpRequests = usage.HttpRequests,
                     ModelCalls = 1,
                     RequestId = usage.RequestId,
                     Purpose = usage.Purpose
@@ -1094,7 +1120,14 @@ namespace Yanshuai.Messages.Core
                         CachedTokens = result.Usage.CachedTokens,
                         Estimated = result.Usage.Estimated,
                         RequestId = request.RequestId,
-                        Purpose = "assistant"
+                        Purpose = "assistant",
+                        Model = api.Model,
+                        Provider = api.Provider,
+                        Host = HostOf(api),
+                        DurationMs = result.DurationMs,
+                        FirstTokenMs = result.FirstTokenMs,
+                        HttpRequests = result.HttpRequests,
+                        ErrorCode = result.ErrorCode
                     });
                 return result.Ok ? result.Content : null;
             }

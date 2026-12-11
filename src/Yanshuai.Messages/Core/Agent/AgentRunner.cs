@@ -215,7 +215,7 @@ namespace Yanshuai.Messages.Core
                 response.Usage = streamedUsage;
                 AddUsage(result.Usage, streamedUsage);
             }
-            RecordUsage(request, result, chat.RequestId, response.Usage);
+            RecordUsage(request, result, chat.RequestId, response.Usage, response);
 
             if (!response.Ok)
             {
@@ -309,7 +309,7 @@ namespace Yanshuai.Messages.Core
                     response.Usage = streamedUsage;
                     AddUsage(result.Usage, streamedUsage);
                 }
-                RecordUsage(request, result, chat.RequestId, response.Usage);
+                RecordUsage(request, result, chat.RequestId, response.Usage, response);
 
                 if (!response.Ok)
                 {
@@ -492,7 +492,7 @@ namespace Yanshuai.Messages.Core
             if (summary != null)
             {
                 AddUsage(result.Usage, summary.Usage);
-                RecordUsage(request, result, wrapUp.RequestId, summary.Usage);
+                RecordUsage(request, result, wrapUp.RequestId, summary.Usage, summary);
             }
             return AppendLimit(request, result, "已达到 " + maxTurns.ToString(CultureInfo.InvariantCulture) +
                 " 轮工具调用上限。可以发送消息继续。", summary != null && summary.Ok ? summary.Content : "");
@@ -766,6 +766,23 @@ namespace Yanshuai.Messages.Core
             var record = usage.Clone();
             record.RequestId = requestId;
             record.Purpose = "chat";
+            result.UsageRecords.Add(record);
+            request.UsageRecords.Add(record);
+            request.UsageReporter?.Invoke(record);
+        }
+
+        private static void RecordUsage(AgentRunRequest request, AgentRunResult result, string requestId, UsageInfo usage, ChatResult response)
+        {
+            if (usage == null || usage.Total <= 0) return;
+            var record = usage.Clone();
+            record.RequestId = requestId;
+            record.Purpose = "chat";
+            record.Model = request.Api != null ? request.Api.Model : "";
+            record.Provider = request.Api != null ? request.Api.Provider : "";
+            record.DurationMs = response != null ? response.DurationMs : 0;
+            record.FirstTokenMs = response != null ? response.FirstTokenMs : 0;
+            record.HttpRequests = response != null ? response.HttpRequests : 0;
+            record.ErrorCode = response != null ? response.ErrorCode : "";
             result.UsageRecords.Add(record);
             request.UsageRecords.Add(record);
             request.UsageReporter?.Invoke(record);

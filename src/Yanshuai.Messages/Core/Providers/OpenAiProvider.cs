@@ -60,10 +60,18 @@ namespace Yanshuai.Messages.Core
 
             if (!response.IsSuccess)
             {
-                return ProviderErrors.FromStatus(response.StatusCode, response.Body);
+                var failure = ProviderErrors.FromStatus(response.StatusCode, response.Body);
+                failure.DurationMs = response.DurationMs;
+                failure.FirstTokenMs = response.DurationMs;
+                failure.HttpRequests = response.HttpRequests;
+                return failure;
             }
 
-            return ParseResponse(response.Body);
+            var parsed = ParseResponse(response.Body);
+            parsed.DurationMs = response.DurationMs;
+            parsed.FirstTokenMs = response.DurationMs;
+            parsed.HttpRequests = response.HttpRequests;
+            return parsed;
         }
 
         // ── 流式（不用工具时走这条） ──────────────────────────────────────
@@ -86,6 +94,9 @@ namespace Yanshuai.Messages.Core
             }
 
             bool aborted = false;
+            bool firstToken = true;
+            long firstTokenMs = 0;
+            var stopwatch = System.Diagnostics.Stopwatch.StartNew();
             try
             {
                 await _http.StreamLinesAsync(spec, delegate (string line)
@@ -129,6 +140,7 @@ namespace Yanshuai.Messages.Core
                     var reasoning = FirstString(delta["reasoning_content"], delta["reasoning"]);
                     if (!string.IsNullOrEmpty(reasoning))
                     {
+                        if (firstToken) { firstToken = false; firstTokenMs = stopwatch.ElapsedMilliseconds; }
                         acc.AppendReasoning(reasoning);
                         if (onChunk != null)
                         {
@@ -142,6 +154,7 @@ namespace Yanshuai.Messages.Core
                         var text = content.Value<string>();
                         if (!string.IsNullOrEmpty(text))
                         {
+                            if (firstToken) { firstToken = false; firstTokenMs = stopwatch.ElapsedMilliseconds; }
                             acc.AppendContent(text);
                             if (onChunk != null) onChunk(new StreamChunk { ContentDelta = text });
                         }
@@ -182,6 +195,9 @@ namespace Yanshuai.Messages.Core
             result.Content = acc.Content;
             result.Reasoning = acc.Reasoning;
             result.ToolCalls = FlushToolCalls(toolCalls);
+            result.DurationMs = stopwatch.ElapsedMilliseconds;
+            result.FirstTokenMs = firstTokenMs;
+            result.HttpRequests = 1;
 
             if (string.IsNullOrEmpty(result.Content) && result.ToolCalls.Count == 0)
             {

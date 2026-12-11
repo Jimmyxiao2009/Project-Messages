@@ -27,6 +27,9 @@ namespace Yanshuai.Messages.Core
         public bool FromCache { get; set; }
         public UsageInfo Usage { get; set; }
         public string RequestId { get; set; } = "";
+        public long DurationMs { get; set; }
+        public long FirstTokenMs { get; set; }
+        public int HttpRequests { get; set; }
     }
 
     public sealed class TranslationService
@@ -135,7 +138,8 @@ namespace Yanshuai.Messages.Core
                 return Fail("empty", "模型返回了空译文。");
             }
 
-            return new TranslationResult { Ok = true, Text = translated, Usage = completion.Usage, RequestId = request.RequestId };
+            return new TranslationResult { Ok = true, Text = translated, Usage = completion.Usage, RequestId = request.RequestId,
+                DurationMs = completion.DurationMs, FirstTokenMs = completion.FirstTokenMs, HttpRequests = completion.HttpRequests };
         }
 
         private static string BuildSystemPrompt(string targetLanguage)

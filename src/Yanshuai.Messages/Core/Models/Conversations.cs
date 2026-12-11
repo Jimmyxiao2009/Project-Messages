@@ -199,6 +199,14 @@ namespace Yanshuai.Messages.Core
         [JsonProperty("estimated")] public bool Estimated { get; set; }
         [JsonProperty("requestId")] public string RequestId { get; set; } = "";
         [JsonProperty("purpose")] public string Purpose { get; set; } = "";
+        [JsonProperty("model")] public string Model { get; set; } = "";
+        [JsonProperty("provider")] public string Provider { get; set; } = "";
+        [JsonProperty("host")] public string Host { get; set; } = "";
+        [JsonProperty("durationMs")] public long DurationMs { get; set; }
+        [JsonProperty("firstTokenMs")] public long FirstTokenMs { get; set; }
+        [JsonProperty("httpRequests")] public int HttpRequests { get; set; }
+        [JsonProperty("errorCode")] public string ErrorCode { get; set; } = "";
+        [JsonIgnore] public bool Partial { get { return ErrorCode == "partial"; } }
 
         [JsonIgnore] public int Total { get { return InputTokens + OutputTokens; } }
 
@@ -211,7 +219,14 @@ namespace Yanshuai.Messages.Core
                 CachedTokens = CachedTokens,
                 Estimated = Estimated,
                 RequestId = RequestId,
-                Purpose = Purpose
+                Purpose = Purpose,
+                Model = Model,
+                Provider = Provider,
+                Host = Host,
+                DurationMs = DurationMs,
+                FirstTokenMs = FirstTokenMs,
+                HttpRequests = HttpRequests,
+                ErrorCode = ErrorCode
             };
         }
     }
