@@ -30,6 +30,7 @@ namespace Yanshuai.Messages.Tests
             string filter = args != null && args.Length > 0 ? args[0] : null;
 
             RegisterText();
+            MarkdownSyntaxTests.Register();
             RegisterStorage();
             RegisterTimeline();
             RegisterProviders();

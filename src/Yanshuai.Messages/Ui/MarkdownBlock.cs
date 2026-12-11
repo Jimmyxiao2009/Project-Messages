@@ -15,6 +15,7 @@ using Windows.UI.Xaml.Documents;
 using Windows.UI.Xaml.Media;
 using Windows.UI.Xaml.Media.Imaging;
 using Windows.System;
+using Yanshuai.Messages.Core;
 
 namespace Yanshuai.Messages.Ui
 {
@@ -86,6 +87,7 @@ namespace Yanshuai.Messages.Ui
             SolidColorBrush bracketBrush = ParseHexBrush(bracketCfg) ?? DefaultBracketFg;
 
             var footnotes = new Dictionary<string, string>(StringComparer.Ordinal);
+            var links = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             var bodyLines = new List<string>();
             foreach (var ln in text.Replace("\r\n", "\n").Replace("\r", "\n").Split('\n'))
             {
@@ -95,13 +97,20 @@ namespace Yanshuai.Messages.Ui
                     int cb = t.IndexOf("]:");
                     footnotes[t.Substring(2, cb - 2)] = t.Substring(cb + 2).Trim();
                 }
-                else bodyLines.Add(ln);
+                else
+                {
+                    string label;
+                    string url;
+                    if (MarkdownSyntax.TryParseLinkDefinition(t, out label, out url))
+                        links[label] = url;
+                    else bodyLines.Add(ln);
+                }
             }
 
             HookWidth(rtb);
             double width = rtb.ActualWidth > 0 ? rtb.ActualWidth : FallbackWidth();
             rtb.SetValue(RenderedWidthProperty, width);
-            var ctx = new RenderContext { Rtb = rtb, Footnotes = footnotes, QuoteBrush = quoteBrush, BracketBrush = bracketBrush, Width = width };
+            var ctx = new RenderContext { Rtb = rtb, Footnotes = footnotes, LinkDefinitions = links, QuoteBrush = quoteBrush, BracketBrush = bracketBrush, Width = width };
             foreach (var block in BuildBlocks(bodyLines.ToArray(), ctx))
                 rtb.Blocks.Add(block);
         }
@@ -181,6 +190,7 @@ namespace Yanshuai.Messages.Ui
         {
             public RichTextBlock Rtb;
             public Dictionary<string, string> Footnotes;
+            public Dictionary<string, string> LinkDefinitions;
             public SolidColorBrush QuoteBrush;
             public SolidColorBrush BracketBrush;
             public double Width;
@@ -233,7 +243,7 @@ namespace Yanshuai.Messages.Ui
             void FlushPara()
             {
                 if (paraLines.Count == 0) return;
-                var content = string.Join(" ", paraLines.Select(l => l.TrimEnd()));
+                var content = MarkdownSyntax.JoinParagraphLines(paraLines);
                 var p = new Paragraph { Margin = new Thickness(0, 2, 0, 2) };
                 foreach (var il in ParseInlines(content, ctx)) p.Inlines.Add(il);
                 result.Add(p);
@@ -260,6 +270,15 @@ namespace Yanshuai.Messages.Ui
                 var trimmed = line.TrimStart();
                 if (!inCode && !inMathBlock && !(trimmed.StartsWith("> ") || trimmed == ">")) FlushQuote();
 
+                // ── Fenced code ``` ───────────────────────────────────────
+                if (!inMathBlock && (trimmed.StartsWith("```") || trimmed.StartsWith("~~~")))
+                {
+                    if (!inCode) { FlushPara(); FlushTable(); inCode = true; codeLang = trimmed.Substring(3).Trim(); }
+                    else { FlushCode(); inCode = false; }
+                    continue;
+                }
+                if (inCode) { codeLines.Add(line); continue; }
+
                 // ── Block math $$ ─────────────────────────────────────────
                 if (trimmed == "$$")
                 {
@@ -269,15 +288,6 @@ namespace Yanshuai.Messages.Ui
                 }
                 if (inMathBlock) { mathBuf.Add(line); continue; }
 
-                // ── Fenced code ``` ───────────────────────────────────────
-                if (trimmed.StartsWith("```") || trimmed.StartsWith("~~~"))
-                {
-                    if (!inCode) { FlushPara(); FlushTable(); inCode = true; codeLang = trimmed.Substring(3).Trim(); }
-                    else { FlushCode(); inCode = false; }
-                    continue;
-                }
-                if (inCode) { codeLines.Add(line); continue; }
-
                 // ── Horizontal rule ───────────────────────────────────────
                 var s = trimmed.Replace(" ", "").Replace("\t", "");
                 if (s.Length >= 3 && !s.Contains("|") &&
@@ -285,7 +295,10 @@ namespace Yanshuai.Messages.Ui
                 { FlushPara(); FlushTable(); result.Add(HrPara()); continue; }
 
                 // ── Table ─────────────────────────────────────────────────
-                if (trimmed.StartsWith("|"))
+                bool tableStart = trimmed.StartsWith("|")
+                    || (tableLines.Count > 0 && line.IndexOf('|') >= 0)
+                    || (i + 1 < lines.Length && line.IndexOf('|') >= 0 && MarkdownSyntax.IsTableAlignmentRow(lines[i + 1]));
+                if (tableStart)
                 { FlushPara(); tableLines.Add(line); continue; }
                 else FlushTable();
 
@@ -360,7 +373,7 @@ namespace Yanshuai.Messages.Ui
                 }
 
                 // ── Accumulate paragraph ──────────────────────────────────
-                paraLines.Add(line.TrimEnd());
+                paraLines.Add(line);
             }
 
             FlushPara(); FlushTable(); FlushCode(); FlushQuote();
@@ -658,21 +671,12 @@ namespace Yanshuai.Messages.Ui
 
         private static IEnumerable<Block> BuildTable(List<string> rows, RenderContext ctx)
         {
-            List<string> ParseRow(string row) =>
-                row.Trim().Trim('|').Split('|').Select(c => c.Trim()).ToList();
-            bool IsAlignRow(string row) =>
-                row.Trim().Trim('|').Split('|').All(c =>
-                {
-                    var t = c.Trim().TrimStart(':').TrimEnd(':');
-                    return t.Replace("-","").Length == 0 && t.Length >= 1;
-                });
-
             var result = new List<Block>();
-            var data = rows.Where(r => !IsAlignRow(r)).ToList();
+            var data = rows.Where(r => !MarkdownSyntax.IsTableAlignmentRow(r)).ToList();
             if (data.Count == 0) return result;
 
             // Determine column count from first row
-            int colCount = ParseRow(data[0]).Count;
+            int colCount = MarkdownSyntax.SplitTableRow(data[0]).Count;
             if (colCount == 0) return result;
 
             // Build table as Grid inside InlineUIContainer
@@ -683,7 +687,7 @@ namespace Yanshuai.Messages.Ui
             for (int ri = 0; ri < data.Count; ri++)
             {
                 grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-                var cells = ParseRow(data[ri]);
+                var cells = MarkdownSyntax.SplitTableRow(data[ri]);
                 for (int ci = 0; ci < colCount; ci++)
                 {
                     string cellText = ci < cells.Count ? cells[ci] : "";
@@ -961,33 +965,25 @@ namespace Yanshuai.Messages.Ui
                             if (titleMatch.Success) linkUrl = titleMatch.Groups[1].Value.Trim();
 
                             // Use Hyperlink for clickable links
-                            Uri uri;
-                            if (Uri.TryCreate(linkUrl, UriKind.Absolute, out uri))
-                            {
-                                var hyperlink = new Hyperlink { NavigateUri = uri };
-                                hyperlink.Inlines.Add(new Run { Text = linkText, Foreground = LinkFg });
-                                hyperlink.UnderlineStyle = UnderlineStyle.Single;
-                                result.Add(hyperlink);
-                            }
-                            else
-                            {
-                                // Non-URL link: just style it
-                                var underline = new Underline();
-                                underline.Inlines.Add(new Run { Text = linkText, Foreground = LinkFg });
-                                result.Add(underline);
-                            }
+                            result.Add(BuildLinkInline(linkText, linkUrl));
                             i = urlEnd + 1; continue;
                         }
                     }
-                    // Reference link [text][ref]
-                    if (txtEnd > 0 && txtEnd + 1 < text.Length && text[txtEnd+1] == '[')
+                    // Reference link [text][ref], [text][], or [ref]
+                    int refEnd;
+                    string refLabel;
+                    string refKey;
+                    if (MarkdownSyntax.TryParseReferenceLink(text, i, out refEnd, out refLabel, out refKey)
+                        && !(refEnd < text.Length && text[refEnd] == '('))
                     {
-                        int refEnd = text.IndexOf(']', txtEnd + 2);
-                        if (refEnd > 0)
+                        string key = string.IsNullOrEmpty(refKey) ? refLabel : refKey;
+                        string refUrl;
+                        if (ctx.LinkDefinitions != null && ctx.LinkDefinitions.TryGetValue(key, out refUrl))
                         {
                             Flush();
-                            result.Add(new Run { Text = text.Substring(i + 1, txtEnd - i - 1), Foreground = LinkFg });
-                            i = refEnd + 1; continue;
+                            result.Add(BuildLinkInline(refLabel, refUrl));
+                            i = refEnd;
+                            continue;
                         }
                     }
                 }
@@ -1126,6 +1122,21 @@ namespace Yanshuai.Messages.Ui
         }
 
         // ── Helpers ───────────────────────────────────────────────────────────
+
+        private static Inline BuildLinkInline(string text, string url)
+        {
+            Uri uri;
+            if (Uri.TryCreate(url, UriKind.Absolute, out uri))
+            {
+                var hyperlink = new Hyperlink { NavigateUri = uri };
+                hyperlink.Inlines.Add(new Run { Text = text, Foreground = LinkFg });
+                hyperlink.UnderlineStyle = UnderlineStyle.Single;
+                return hyperlink;
+            }
+            var underline = new Underline();
+            underline.Inlines.Add(new Run { Text = text, Foreground = LinkFg });
+            return underline;
+        }
 
         private static int FindClosingEmphasis(string text, char ch, int from)
         {
