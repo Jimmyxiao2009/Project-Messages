@@ -21,7 +21,7 @@ AlterGate 固定发布 https://github.com/MoonlightLabCN/Project-AlterGate/relea
 签名证书已更换：上一版 CN=LockWizard（指纹 12D0ABC1D1096557354A86F0CA2FD31D789CF5DE）的私钥在本机不可用，本次使用新生成的自签 CN=LockWizard 证书，指纹 A0422A4D7FEE5C6DB387E4D099CD7935F06E2196，有效期 2026-12-02 至 2029-12-02。包身份 Publisher 仍为 CN=LockWizard；旧证书不会验证新包，安装前需信任 install.zip 里的 SigningCertificate.cer，已装旧版建议先卸载。
 发布产物包含主 appx、install.zip 和 SHA256SUMS；install.zip 内含签名 appx、公钥证书、ARM 依赖和 INSTALL.txt，不含私钥。CI 构建、包内检查、手机侧载和实际 Python 运行分别报告；手机侧载与真机 Python 运行本轮未执行。
 2026-12-11 发布产物完整性复核：完整下载 v1.3.17.3-20261211-r3 的 APPX、install.zip、SigningCertificate.cer 与 SHA256SUMS，sha256sum -c 三项全部 OK。APPX 15,140,299 字节（1649910a8e0364a3f9ce43ac6aa9536a9802765369b0b5d9a6ccd6e0f80cdc1b），ZIP 18,761,741 字节（9ed339c783ed349759c1bcf120e5e91c06f66a9f68d8726f29eed9640e8df12f），证书 b914b566cb7d4061471a6e8fec2bc2bf9f43dc74ffda4608395de64d14e817a5。
-2026-12-11 r4 发布：v1.3.17.3-20261211-r4 已由 Actions 48842728311 成功构建并发布，构建提交 379568a；分支 ARM 检查 48846434760 亦成功。GitHub Release API 的 APPX/ZIP/证书 digest 与 SHA256SUMS 逐项一致；本地完整下载复核进行中。
+2026-12-11 r4 发布：v1.3.17.3-20261211-r4 已由 Actions 48842728311 成功构建并发布，构建提交 379568a；分支 ARM 检查 48846434760 亦成功。Release API digest 与 SHA256SUMS 逐项一致。完整本地下载复核：APPX 15,414,076 字节（4325333dfd31a4df9cdde78dc42c67bc3cfc2097cb2d75cf5d8f290198870046），ZIP 19,034,149 字节（bdb4ff0fff9c719ccdf9dc464e67f1d1877f954c0c408c66c0e03d84e9ddce98），证书 b914b566cb7d4061471a6e8fec2bc2bf9f43dc74ffda4608395de64d14e817a5；sha256sum -c 三项全部 OK。CI 已执行 signtool verify；本机未安装 signtool，PowerShell Get-AuthenticodeSignature 对 APPX 返回 UnknownError，未把本机签名检查冒充通过。
 
 用户反馈与当前状态
 1. Markdown 支持不全（代码已修，待真机视觉）。已补齐无前导竖线表格、转义/代码内竖线、引用式链接、行尾两空格/反斜杠硬换行，并修复围栏代码内独立 $$ 被误当公式。179 屏视觉与真机重排未验。源码 Ui/MarkdownBlock.cs。
