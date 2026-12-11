@@ -80,6 +80,19 @@ namespace Yanshuai.Messages.Tests
                 Check.EqualInt(2, LoadMemory(store, "p").ProfileCount, "两份新增合并保留");
             });
 
+            Runner.Add("记忆隔离", "并发检索的访问计数不会丢失", delegate
+            {
+                var memory = new MemoryService(new InMemoryFileStore(), NullLogger.Instance, SystemClock.Instance, null);
+                memory.Configure(new MemoryOptions { RagEnabled = false }, false);
+                memory.LoadAsync("p").GetAwaiter().GetResult();
+                var item = memory.Add("concurrent access fact", MemoryCategory.Fact, .7, "", MemoryScope.Profile);
+                var tasks = new Task[20];
+                for (int i = 0; i < tasks.Length; i++)
+                    tasks[i] = memory.SearchAsync("concurrent", 5, false, CancellationToken.None);
+                Task.WhenAll(tasks).GetAwaiter().GetResult();
+                Check.EqualInt(20, item.AccessCount, "20 次检索均计数");
+            });
+
             Runner.Add("记忆隔离", "并发添加相同记忆按归一化文本去重", delegate
             {
                 var store = new InMemoryFileStore();

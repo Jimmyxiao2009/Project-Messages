@@ -84,8 +84,9 @@ namespace Yanshuai.Messages.Core
 
     public sealed class MemoryService
     {
-        private static readonly ConcurrentDictionary<string, SemaphoreSlim> _fileLocks =
-            new ConcurrentDictionary<string, SemaphoreSlim>(StringComparer.OrdinalIgnoreCase);
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, SemaphoreSlim> _fileLocks =
+            new System.Collections.Concurrent.ConcurrentDictionary<string, SemaphoreSlim>(StringComparer.OrdinalIgnoreCase);
+        private readonly object _stateGate = new object();
 
         private readonly IFileStore _store;
         private readonly ILogger _log;
@@ -121,16 +122,16 @@ namespace Yanshuai.Messages.Core
         }
 
         public string ProfileSlug { get { return _profileSlug; } }
-        public int ProfileCount { get { return _profile.Items.Count; } }
-        public int GlobalCount { get { return _global.Items.Count; } }
+        public int ProfileCount { get { lock (_stateGate) return _profile.Items.Count; } }
+        public int GlobalCount { get { lock (_stateGate) return _global.Items.Count; } }
 
         public bool HasVectorIndex
         {
             get { return _embedder != null && _embedder.IsAvailable && !_vectorIndexDirty; }
         }
 
-        public IReadOnlyList<MemoryItem> ProfileItems { get { return _profile.Items.AsReadOnly(); } }
-        public IReadOnlyList<MemoryItem> GlobalItems { get { return _global.Items.AsReadOnly(); } }
+        public IReadOnlyList<MemoryItem> ProfileItems { get { lock (_stateGate) return _profile.Items.AsReadOnly(); } }
+        public IReadOnlyList<MemoryItem> GlobalItems { get { lock (_stateGate) return _global.Items.AsReadOnly(); } }
 
         // ── 装载与保存 ───────────────────────────────────────────────────
 
@@ -205,23 +206,30 @@ namespace Yanshuai.Messages.Core
                 var latest = await JsonStore.TryReadAsync<MemoryFile>(_store, path, _log).ConfigureAwait(false)
                     ?? new MemoryFile();
                 RepairFile(latest);
-                var baseline = global ? _globalBaseline : _profileBaseline;
-                var current = global ? _global : _profile;
-                var merged = MergeFile(latest, baseline, current);
+                MemoryFile merged;
+                lock (_stateGate)
+                {
+                    var baseline = global ? _globalBaseline : _profileBaseline;
+                    var current = global ? _global : _profile;
+                    merged = MergeFile(latest, baseline, current);
+                }
                 await AtomicFile.WriteAsync(_store, path, JsonStore.Serialize(merged)).ConfigureAwait(false);
 
-                if (global)
+                lock (_stateGate)
                 {
-                    _global = merged;
-                    _globalBaseline = JsonBridge.Clone(merged);
-                    _globalLoaded = true;
+                    if (global)
+                    {
+                        _global = merged;
+                        _globalBaseline = JsonBridge.Clone(merged);
+                        _globalLoaded = true;
+                    }
+                    else
+                    {
+                        _profile = merged;
+                        _profileBaseline = JsonBridge.Clone(merged);
+                    }
+                    InvalidateIndexes();
                 }
-                else
-                {
-                    _profile = merged;
-                    _profileBaseline = JsonBridge.Clone(merged);
-                }
-                InvalidateIndexes();
             }
             finally
             {
@@ -526,7 +534,10 @@ namespace Yanshuai.Messages.Core
             }
             scored.Sort(delegate (MemorySearchHit a, MemorySearchHit b) { return b.Score.CompareTo(a.Score); });
             if (scored.Count > topK) scored = scored.GetRange(0, topK);
-            foreach (var hit in scored) hit.Item.AccessCount++;
+            foreach (var hit in scored)
+            {
+                lock (_stateGate) hit.Item.AccessCount++;
+            }
             return scored;
         }
 

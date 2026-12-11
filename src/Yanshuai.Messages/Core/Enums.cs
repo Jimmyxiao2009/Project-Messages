@@ -98,6 +98,12 @@ namespace Yanshuai.Messages.Core
         /// <summary>工具循环最大轮次（可按档案覆盖）。</summary>
         public const int DefaultMaxToolTurns = 15;
 
+        /// <summary>单轮模型最多可以返回的工具调用数，防止小模型刷屏耗尽上下文。</summary>
+        public const int MaxToolCallsPerTurn = 8;
+
+        /// <summary>同一工具允许的并行上限，避免阻塞调用挤满运行时线程。</summary>
+        public const int MaxParallelToolCalls = 4;
+
         /// <summary>子代理最大嵌套深度。</summary>
         public const int MaxSubagentDepth = 5;
 

@@ -341,6 +341,12 @@ namespace Yanshuai.Messages.Core
                 if (request.MaxTotalTokens > 0 && result.Usage.Total >= request.MaxTotalTokens)
                     return AppendLimit(request, result, "本轮已达累计用量上限。可以继续发送消息。", "");
 
+                if (response.ToolCalls.Count > Limits.MaxToolCallsPerTurn)
+                {
+                    response.ToolCalls = response.ToolCalls.GetRange(0, Limits.MaxToolCallsPerTurn);
+                    observer.Notice?.Invoke("本轮工具调用过多，仅执行前 " + Limits.MaxToolCallsPerTurn.ToString(CultureInfo.InvariantCulture) + " 个。");
+                }
+
                 // 落一条"过程"助手消息（含 tool_calls），时间线会把它变成过程轨道
                 var assistantMessage = new Message
                 {
@@ -419,9 +425,12 @@ namespace Yanshuai.Messages.Core
 
                 // 同一轮的多个工具并行；轮与轮之间严格串行
                 var executions = new List<Task<ToolExecution>>();
-                foreach (var call in response.ToolCalls)
+                using (var parallelGate = new SemaphoreSlim(Limits.MaxParallelToolCalls, Limits.MaxParallelToolCalls))
                 {
-                    executions.Add(ExecuteToolAsync(call, request, ct));
+                    foreach (var call in response.ToolCalls)
+                    {
+                        executions.Add(ExecuteBoundedToolAsync(call, request, ct, parallelGate));
+                    }
                 }
                 var outcomes = await Task.WhenAll(executions).ConfigureAwait(false);
 
@@ -525,6 +534,14 @@ namespace Yanshuai.Messages.Core
             }
             // 兼容旧调用方：只有未提供 AvailableTools 时才回退到全局注册表。
             return request.AvailableTools == null && request.Registry != null ? request.Registry.Find(name) : null;
+        }
+
+        private async Task<ToolExecution> ExecuteBoundedToolAsync(
+            ToolCallRequest call, AgentRunRequest request, CancellationToken ct, SemaphoreSlim parallelGate)
+        {
+            await parallelGate.WaitAsync(ct).ConfigureAwait(false);
+            try { return await ExecuteToolAsync(call, request, ct).ConfigureAwait(false); }
+            finally { parallelGate.Release(); }
         }
 
         private async Task<ToolExecution> ExecuteToolAsync(

@@ -143,6 +143,22 @@ namespace Yanshuai.Messages.Tests
                 Check.Equal(StepState.Done, stepsUpdated[0].State, "步骤状态为完成");
             });
 
+            Runner.Add("Agent", "单轮工具调用有上限且并行度受控", delegate
+            {
+                var provider = new FakeChatProvider();
+                var calls = new ChatResult { Ok = true };
+                for (int i = 0; i < Limits.MaxToolCallsPerTurn + 3; i++)
+                    calls.ToolCalls.Add(new ToolCallRequest { Id = "c" + i, Name = "echo", ArgumentsJson = "{}" });
+                provider.Responses.Enqueue(calls);
+                provider.Responses.Enqueue(new ChatResult { Ok = true, Content = "done" });
+                var echo = new EchoTool();
+                var request = MakeRequest(provider, new List<ITool> { echo }, null);
+                var result = new AgentRunner(NullLogger.Instance).RunAsync(request, CancellationToken.None).GetAwaiter().GetResult();
+                Check.Equal(AgentOutcome.Completed, result.Outcome, "完成");
+                Check.EqualInt(Limits.MaxToolCallsPerTurn, result.ToolCalls, "截断到上限");
+                Check.EqualInt(Limits.MaxToolCallsPerTurn, echo.Calls, "未执行的调用不运行");
+            });
+
             Runner.Add("Agent", "工具结果的摘要写回调用记录", delegate
             {
                 var provider = new FakeChatProvider();
