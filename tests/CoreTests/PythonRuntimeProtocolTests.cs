@@ -113,7 +113,18 @@ namespace Yanshuai.Messages.Tests
                 Check.Equal(PythonConsoleAccess.Denied, PythonConsolePolicy.Evaluate(profile, null, ToolPermissionLevel.FullAccess), "档案关闭脚本拒绝");
                 profile.Tools.ScriptEnabled = true;
                 var conversation = new Conversation { ScriptEnabledOverride = false };
-                Check.Equal(PythonConsoleAccess.Denied, PythonConsolePolicy.Evaluate(profile, conversation, ToolPermissionLevel.FullAccess), "会话关闭覆盖档案");
+                Check.Equal(PythonConsoleAccess.Denied, PythonConsolePolicy.Evaluate(profile, conversation, ToolPermissionLevel.FullAccess), "会话关闭脚本覆盖档案");
+                conversation = new Conversation { PermissionOverride = ToolPermissionLevel.ViewOnly };
+                Check.Equal(PythonConsoleAccess.Denied, PythonConsolePolicy.Evaluate(profile, conversation, ToolPermissionLevel.FullAccess), "会话只读覆盖全局权限");
+                conversation = new Conversation { PermissionOverride = ToolPermissionLevel.FullAccess };
+                Check.Equal(PythonConsoleAccess.Allowed, PythonConsolePolicy.Evaluate(profile, conversation, ToolPermissionLevel.WorkspaceWrite), "会话完全访问覆盖全局权限");
+                conversation = new Conversation { DisabledTools = new System.Collections.Generic.List<string> { "run_python" } };
+                Check.Equal(PythonConsoleAccess.Denied, PythonConsolePolicy.Evaluate(profile, conversation, ToolPermissionLevel.FullAccess), "会话禁用 run_python");
+                profile.Tools.Enabled = new System.Collections.Generic.List<string> { "web_search" };
+                Check.Equal(PythonConsoleAccess.Denied, PythonConsolePolicy.Evaluate(profile, null, ToolPermissionLevel.FullAccess), "档案未启用 run_python");
+                profile.Tools.Enabled = null;
+                profile.Tools.ToolsEnabled = false;
+                Check.Equal(PythonConsoleAccess.Denied, PythonConsolePolicy.Evaluate(profile, null, ToolPermissionLevel.FullAccess), "档案关闭工具总开关");
             });
 
             Runner.Add("Python 运行时", "共享载荷校验拒绝缺失目录与错误 ABI", delegate
