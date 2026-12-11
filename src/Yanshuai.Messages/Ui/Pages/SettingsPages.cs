@@ -51,6 +51,7 @@ namespace Yanshuai.Messages.Ui.Pages
                 Save(async delegate { settings.EnterBehavior = (string)enter.SelectedItem; settings.StartupBehavior = (string)startup.SelectedItem;
                     settings.ReplySound = sound.IsOn; settings.GlobalMemoryEnabled = global.IsOn; settings.HistoryPageSize = (int)pageSize.Value; await W.SaveSettingsAsync(); });
                 Link<SettingsPage>("工作区位置", "路径与索引维护", "workspace");
+                Link<GlobalUsagePage>("用量中心", "跨会话统计、筛选与导出");
                 Link<FolderAccessPage>("授权目录", "系统文件夹授权");
             }
         }

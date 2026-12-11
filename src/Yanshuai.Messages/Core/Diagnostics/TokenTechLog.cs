@@ -207,38 +207,22 @@ namespace Yanshuai.Messages.Core
         {
             var summary = new TechLogSummary();
             if (entries == null) return summary;
+            foreach (var entry in entries) Accumulate(summary, entry);
+            return summary;
+        }
 
-            foreach (var entry in entries)
+        public static void Accumulate(TechLogSummary summary, TechLogEntry entry)
+        {
+            if (summary == null || entry == null) return;
+            bool isChat = string.Equals(entry.Purpose, "chat", StringComparison.OrdinalIgnoreCase)
+                || (string.IsNullOrEmpty(entry.Purpose) && entry.Turn > 0);
+            if (isChat) summary.Turns++;
+            if (!isChat)
             {
-                if (entry == null) continue;
-                bool isChat = string.Equals(entry.Purpose, "chat", StringComparison.OrdinalIgnoreCase)
-                    || (string.IsNullOrEmpty(entry.Purpose) && entry.Turn > 0);
-                if (isChat) summary.Turns++;
-                if (!isChat)
-                {
-                    summary.InputTokens += entry.InputTokens;
-                    summary.OutputTokens += entry.OutputTokens;
-                    summary.CachedTokens += entry.CachedTokens;
-                    summary.ModelCalls += entry.ModelCalls;
-                    summary.SearchQueries += entry.SearchQueries;
-                    summary.SearchHttpRequests += entry.SearchHttpRequests;
-                    summary.SearchResults += entry.SearchResults;
-                    summary.EmbeddingCalls += entry.EmbeddingCalls;
-                    summary.EmbeddingTokens += entry.EmbeddingTokens;
-                    summary.TtsRequests += entry.TtsRequests;
-                    summary.TtsCharacters += entry.TtsCharacters;
-                    summary.TtsAudioBytes += entry.TtsAudioBytes;
-                    if (entry.Purpose == "assistant") summary.AssistantCalls += entry.ModelCalls;
-                    if (entry.Purpose == "translation") summary.AssistantCalls += entry.ModelCalls;
-                    if (entry.Estimated) summary.EstimatedTurns++;
-                    continue;
-                }
                 summary.InputTokens += entry.InputTokens;
                 summary.OutputTokens += entry.OutputTokens;
                 summary.CachedTokens += entry.CachedTokens;
-                summary.TotalDurationMs += entry.DurationMs;
                 summary.ModelCalls += entry.ModelCalls;
-                summary.ToolCalls += entry.ToolCalls;
                 summary.SearchQueries += entry.SearchQueries;
                 summary.SearchHttpRequests += entry.SearchHttpRequests;
                 summary.SearchResults += entry.SearchResults;
@@ -247,18 +231,34 @@ namespace Yanshuai.Messages.Core
                 summary.TtsRequests += entry.TtsRequests;
                 summary.TtsCharacters += entry.TtsCharacters;
                 summary.TtsAudioBytes += entry.TtsAudioBytes;
-                summary.SavedTokens += entry.SavedTokens;
+                if (entry.Purpose == "assistant") summary.AssistantCalls += entry.ModelCalls;
+                if (entry.Purpose == "translation") summary.AssistantCalls += entry.ModelCalls;
                 if (entry.Estimated) summary.EstimatedTurns++;
-                if (string.Equals(entry.Error, "partial", StringComparison.OrdinalIgnoreCase)) summary.PartialTurns++;
-                if (!string.IsNullOrEmpty(entry.Error)) summary.FailedTurns++;
-                if (entry.FirstTokenMs > 0)
-                {
-                    summary.FirstTokenTotalMs += entry.FirstTokenMs;
-                    summary.TimedTurns++;
-                }
+                return;
             }
-
-            return summary;
+            summary.InputTokens += entry.InputTokens;
+            summary.OutputTokens += entry.OutputTokens;
+            summary.CachedTokens += entry.CachedTokens;
+            summary.TotalDurationMs += entry.DurationMs;
+            summary.ModelCalls += entry.ModelCalls;
+            summary.ToolCalls += entry.ToolCalls;
+            summary.SearchQueries += entry.SearchQueries;
+            summary.SearchHttpRequests += entry.SearchHttpRequests;
+            summary.SearchResults += entry.SearchResults;
+            summary.EmbeddingCalls += entry.EmbeddingCalls;
+            summary.EmbeddingTokens += entry.EmbeddingTokens;
+            summary.TtsRequests += entry.TtsRequests;
+            summary.TtsCharacters += entry.TtsCharacters;
+            summary.TtsAudioBytes += entry.TtsAudioBytes;
+            summary.SavedTokens += entry.SavedTokens;
+            if (entry.Estimated) summary.EstimatedTurns++;
+            if (string.Equals(entry.Error, "partial", StringComparison.OrdinalIgnoreCase)) summary.PartialTurns++;
+            if (!string.IsNullOrEmpty(entry.Error)) summary.FailedTurns++;
+            if (entry.FirstTokenMs > 0)
+            {
+                summary.FirstTokenTotalMs += entry.FirstTokenMs;
+                summary.TimedTurns++;
+            }
         }
 
         public async Task ClearAsync(string profileSlug, string conversationId, CancellationToken ct)

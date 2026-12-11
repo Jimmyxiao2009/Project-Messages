@@ -253,6 +253,35 @@ namespace Yanshuai.Messages.Tests
                 Check.EqualInt(1, result.HttpRequests, "HTTP 次数");
             });
 
+            Runner.Add("用量计量", "全局用量跨会话聚合筛选并可导出", delegate
+            {
+                var store = new InMemoryFileStore();
+                var tech = new TokenTechLog(store, NullLogger.Instance);
+                var now = DateTimeOffset.UtcNow;
+                tech.AppendAsync("p1", "c1", new TechLogEntry { At = now.AddMinutes(-3), Model = "gpt-4o", Provider = "openai", Purpose = "chat", InputTokens = 10, OutputTokens = 5, ModelCalls = 1 }, CancellationToken.None).GetAwaiter().GetResult();
+                tech.AppendAsync("p1", "c2", new TechLogEntry { At = now.AddMinutes(-2), Model = "gpt-4o-mini", Provider = "openai", Purpose = "assistant", InputTokens = 2, OutputTokens = 1, ModelCalls = 1 }, CancellationToken.None).GetAwaiter().GetResult();
+                tech.AppendAsync("p2", "c1", new TechLogEntry { At = now.AddMinutes(-1), Model = "gpt-4o", Provider = "anthropic", Purpose = "translation", InputTokens = 4, OutputTokens = 2, ModelCalls = 1 }, CancellationToken.None).GetAwaiter().GetResult();
+                store.AppendTextAsync(TokenTechLog.PathFor("p2", "c1"), "bad-line\n").GetAwaiter().GetResult();
+
+                var global = new GlobalUsageLog(store, NullLogger.Instance);
+                var report = global.QueryAsync(new GlobalUsageFilter { FromUtc = now.AddDays(-1) }, CancellationToken.None).GetAwaiter().GetResult();
+                Check.EqualInt(3, report.TotalMatchedRecords, "跨档案会话聚合三条");
+                Check.EqualInt(16, report.Summary.InputTokens, "输入合计");
+                Check.EqualInt(8, report.Summary.OutputTokens, "输出合计");
+                Check.EqualInt(2, report.ByModel.Count, "按模型分组");
+                Check.EqualInt(2, report.ByProvider.Count, "按 Provider 分组");
+                Check.EqualInt(3, report.ByPurpose.Count, "按用途分组");
+                Check.Contains(GlobalUsageLog.Format(report), "gpt-4o", "文本摘要包含模型");
+                Check.Contains(GlobalUsageLog.ToCsv(report), "requestId", "CSV 表头完整");
+
+                report = global.QueryAsync(new GlobalUsageFilter { Purpose = "chat" }, CancellationToken.None).GetAwaiter().GetResult();
+                Check.EqualInt(1, report.TotalMatchedRecords, "用途筛选");
+                report = global.QueryAsync(new GlobalUsageFilter { Model = "gpt-4o", MaxRecords = 1 }, CancellationToken.None).GetAwaiter().GetResult();
+                Check.EqualInt(2, report.TotalMatchedRecords, "截断不改变总数");
+                Check.EqualInt(1, report.Records.Count, "明细数量受显式上限控制");
+                Check.True(report.Truncated, "明确标记截断");
+            });
+
             Runner.Add("用量计量", "Gemini 目录保留输出上限与逐字段来源", delegate
             {
                 var models = GeminiChatProvider.ParseModelList("{\"models\":[{\"name\":\"models/gemini-2.5-flash\",\"inputTokenLimit\":1048576,\"outputTokenLimit\":65536,\"inputModalities\":[\"text\",\"image\"]}]}");
