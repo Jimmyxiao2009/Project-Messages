@@ -75,6 +75,7 @@ namespace Yanshuai.Messages.Core
                 conversation.Title, "conversation").ConfigureAwait(false);
             // Source has already moved. This removes only the index entry.
             await _workspace.DeleteConversationAsync(profile.Slug, conversation.Id).ConfigureAwait(false);
+            await MoveConversationArtifactsAsync(profile.Slug, conversation.Id, null).ConfigureAwait(false);
         }
 
         public async Task RecycleProfileAsync(Profile profile)
@@ -228,10 +229,37 @@ namespace Yanshuai.Messages.Core
                     attachment.Path = newPath;
                 }
                 await _workspace.SaveConversationAsync(target.Slug, copy).ConfigureAwait(false);
+                await MoveConversationArtifactsAsync(source.Slug, conversation.Id, target.Slug).ConfigureAwait(false);
                 await _workspace.DeleteConversationAsync(source.Slug, conversation.Id).ConfigureAwait(false);
                 conversation.ProfileId = target.Id;
             }
             finally { _gate.Release(); }
+        }
+
+        private async Task MoveConversationArtifactsAsync(string sourceSlug, string conversationId, string targetSlug)
+        {
+            var sourceLog = sourceSlug + "/conversations/tech/" + conversationId + ".jsonl";
+            if (await _store.ExistsAsync(sourceLog).ConfigureAwait(false))
+            {
+                if (string.IsNullOrEmpty(targetSlug)) await _store.DeleteAsync(sourceLog).ConfigureAwait(false);
+                else
+                {
+                    var targetLog = targetSlug + "/conversations/tech/" + conversationId + ".jsonl";
+                    await _store.EnsureDirectoryAsync(WorkspaceLayout.ConversationDir(targetSlug) + "/tech").ConfigureAwait(false);
+                    await _store.MoveAsync(sourceLog, targetLog).ConfigureAwait(false);
+                }
+            }
+            var candidates = sourceSlug + "/conversations/candidates/" + conversationId + ".json";
+            if (await _store.ExistsAsync(candidates).ConfigureAwait(false))
+            {
+                if (string.IsNullOrEmpty(targetSlug)) await _store.DeleteAsync(candidates).ConfigureAwait(false);
+                else
+                {
+                    var targetCandidates = targetSlug + "/conversations/candidates/" + conversationId + ".json";
+                    await _store.EnsureDirectoryAsync(WorkspaceLayout.ConversationDir(targetSlug) + "/candidates").ConfigureAwait(false);
+                    await _store.MoveAsync(candidates, targetCandidates).ConfigureAwait(false);
+                }
+            }
         }
 
         public async Task<bool> SaveTextAsync(string path, string expectedHash, string content, bool overwrite)

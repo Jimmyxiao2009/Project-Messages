@@ -52,6 +52,22 @@ namespace Yanshuai.Messages.Tests
                 Check.EqualInt(2, memory.ProfileCount, "超过上限后保留两条");
             });
 
+            Runner.Add("记忆设置", "全局记忆可独立整理且不碰档案池", delegate
+            {
+                var memory = NewMemory();
+                memory.Configure(new MemoryOptions { UseGlobal = true, MaxMemories = 100 }, true);
+                memory.Add("global one", MemoryCategory.Fact, 0.9, "", MemoryScope.Global);
+                memory.Add("global two", MemoryCategory.Fact, 0.2, "", MemoryScope.Global);
+                memory.Add("global three", MemoryCategory.Fact, 0.1, "", MemoryScope.Global);
+                var plan = memory.PlanPrune(2, MemoryScope.Global);
+                Check.True(plan.ToRemove.Count > 0, "全局池生成计划");
+                memory.ApplyPrune(plan, MemoryScope.Global);
+                Check.EqualInt(0, memory.ProfileCount, "档案池不受影响");
+                Check.True(memory.GlobalCount <= 2, "全局池按上限整理");
+                var cleanup = memory.CleanupStale(1, MemoryScope.Global);
+                Check.True(cleanup >= 0, "全局清理可执行");
+            });
+
             Runner.Add("记忆设置", "全局向量空间不匹配时清除向量但保留文本", delegate
             {
                 var store = new InMemoryFileStore();

@@ -64,6 +64,7 @@ namespace Yanshuai.Messages.Tests
             PythonRuntimeProtocolTests.Register();
             MegaAccountTests.Register();
             ProviderModelTests.Register();
+            UsageAccountingTests.Register();
             Feature10Tests.Register();
 
             return Runner.RunAll(filter);
@@ -905,6 +906,27 @@ namespace Yanshuai.Messages.Tests
                 var turns = PromptAssembler.BuildHistoryTurns(ctx, new Dictionary<string, string>());
                 Check.EqualInt(2, turns.Count, "只剩两条");
                 Check.Equal("消息4", turns[0].Content, "从第 5 条开始");
+            });
+
+            Runner.Add("提示词", "历史裁剪不会留下无结果的工具调用", delegate
+            {
+                var ctx = new PromptContext { Profile = new Profile() };
+                ctx.Conversation = new Conversation();
+                ctx.Conversation.Messages.Add(new Message { Role = MessageRole.User, Content = "旧问题" });
+                ctx.Conversation.Messages.Add(new Message
+                {
+                    Role = MessageRole.Assistant,
+                    Content = "",
+                    ToolCalls = new List<ToolCallRecord> { new ToolCallRecord { Id = "c1", Name = "file_read" } }
+                });
+                ctx.Conversation.Messages.Add(new Message { Role = MessageRole.Tool, ToolCallId = "c1", Content = "结果" });
+                ctx.Conversation.Messages.Add(new Message { Role = MessageRole.User, Content = "新问题" });
+                ctx.Profile.Api.ContextMessageSize = 2;
+                var turns = PromptAssembler.BuildHistoryTurns(ctx, new Dictionary<string, string>());
+                Check.EqualInt(1, turns.Count, "只保留裁剪后的完整历史");
+                Check.Equal("新问题", turns[0].Content, "不从不完整工具组开始");
+                Check.False(turns.Exists(t => t.Role == "tool"), "没有孤立工具结果");
+                Check.False(turns.Exists(t => t.ToolCalls != null && t.ToolCalls.Count > 0), "没有孤立工具调用");
             });
 
             Runner.Add("提示词", "工具结果按新旧截断", delegate

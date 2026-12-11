@@ -100,6 +100,16 @@ namespace Yanshuai.Messages.Core
                     else if (type == "response.completed")
                     {
                         completed = payload["response"] as JObject;
+                        if (completed != null && completed["usage"] != null)
+                        {
+                            var usage = new UsageInfo
+                            {
+                                InputTokens = ReadInt(completed["usage"]["input_tokens"]),
+                                OutputTokens = ReadInt(completed["usage"]["output_tokens"]),
+                                CachedTokens = ReadInt(completed["usage"]["input_tokens_details"]?["cached_tokens"])
+                            };
+                            onChunk?.Invoke(new StreamChunk { Usage = usage });
+                        }
                         return false;
                     }
                     else if (type == "response.failed" || type == "response.incomplete")

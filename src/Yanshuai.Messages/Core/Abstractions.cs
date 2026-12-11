@@ -21,8 +21,15 @@ namespace Yanshuai.Messages.Core
         Task<string> ReadTextAsync(string relativePath);
         Task WriteTextAsync(string relativePath, string content);
 
-        /// <summary>读二进制（图片、角色卡原图）。文本文件也能读，按 UTF-8 编码返回。</summary>
+        /// <summary>追加文本（用于 JSONL 日志），不得先读回整份文件。</summary>
+        Task AppendTextAsync(string relativePath, string content);
+
+        /// <summary>文本文件也能读，按 UTF-8 编码返回。</summary>
         Task<byte[]> ReadBytesAsync(string relativePath);
+
+        /// <summary>只取文件字节长度，不读取正文。</summary>
+        Task<long> GetLengthAsync(string relativePath);
+        Task<DateTimeOffset> GetLastModifiedAsync(string relativePath);
 
         /// <summary>写二进制。</summary>
         Task WriteBytesAsync(string relativePath, byte[] data);

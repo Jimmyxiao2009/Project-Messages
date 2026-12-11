@@ -181,8 +181,23 @@ namespace Yanshuai.Messages.Core
         /// 并在界面上标一个"约"，而不是显示 0。
         /// </summary>
         [JsonProperty("estimated")] public bool Estimated { get; set; }
+        [JsonProperty("requestId")] public string RequestId { get; set; } = "";
+        [JsonProperty("purpose")] public string Purpose { get; set; } = "";
 
         [JsonIgnore] public int Total { get { return InputTokens + OutputTokens; } }
+
+        public UsageInfo Clone()
+        {
+            return new UsageInfo
+            {
+                InputTokens = InputTokens,
+                OutputTokens = OutputTokens,
+                CachedTokens = CachedTokens,
+                Estimated = Estimated,
+                RequestId = RequestId,
+                Purpose = Purpose
+            };
+        }
     }
 
     public sealed class Conversation

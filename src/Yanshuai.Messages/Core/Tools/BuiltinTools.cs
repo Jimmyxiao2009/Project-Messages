@@ -89,13 +89,16 @@ namespace Yanshuai.Messages.Core
                 long size = 0;
                 try
                 {
-                    var text = await context.Store.ReadTextAsync(file).ConfigureAwait(false);
-                    size = text != null ? text.Length : 0;
+                    size = await context.Store.GetLengthAsync(file).ConfigureAwait(false);
                 }
-                catch (Exception) { }
+                catch (Exception)
+                {
+                    size = -1;
+                }
 
                 sb.Append(name);
-                if (size > 0) sb.Append("  (").Append(size.ToString(CultureInfo.InvariantCulture)).Append(" 字)");
+                if (size >= 0) sb.Append("  (").Append(size.ToString(CultureInfo.InvariantCulture)).Append(" 字节)");
+                else sb.Append("  (大小未知)");
                 sb.Append('\n');
             }
 

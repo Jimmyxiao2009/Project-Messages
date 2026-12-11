@@ -31,6 +31,9 @@ namespace Yanshuai.Messages.Core
         /// <summary>0 表示按模型名查内置窗口表。</summary>
         [JsonProperty("maxContextTokens")] public int MaxContextTokens { get; set; }
 
+        /// <summary>0 表示按模型元数据自动；正值时作为输出上限。</summary>
+        [JsonProperty("maxOutputTokens")] public int MaxOutputTokens { get; set; }
+
         [JsonProperty("customHeaders")] public Dictionary<string, string> CustomHeaders { get; set; }
         [JsonProperty("customBody")] public Dictionary<string, object> CustomBody { get; set; }
 
@@ -185,6 +188,7 @@ namespace Yanshuai.Messages.Core
         [JsonProperty("temperature")] public double? Temperature { get; set; }
         [JsonProperty("topP")] public double? TopP { get; set; }
         [JsonProperty("maxTokens")] public int? MaxTokens { get; set; }
+        [JsonProperty("maxOutputTokens")] public int MaxOutputTokens { get; set; }
         [JsonProperty("reasoningLevel")] public string ReasoningLevel { get; set; } = "auto";
         /// <summary>每次请求带多少条最近消息，0 = 不限。</summary>
         [JsonProperty("contextMessageSize")] public int ContextMessageSize { get; set; }

@@ -633,6 +633,16 @@ namespace Yanshuai.Messages.Core
             while (start < conv.Messages.Count && conv.Messages[start].Role == MessageRole.Tool) start++;
             // 也不能落在"有 tool_calls 但结果在后面"的 assistant 之前，往回退一步更安全
             while (start > 0 && conv.Messages[start].Role == MessageRole.Tool) start--;
+            // 如果某个 assistant 的 tool_calls 跨越裁剪边界，连同它后面的 tool 结果一起排除，
+            // 不能把没有对应结果的 tool_calls 发给 Provider。
+            while (start < conv.Messages.Count && conv.Messages[start].Role == MessageRole.Assistant && conv.Messages[start].HasToolCalls)
+            {
+                int next = start + 1;
+                int results = 0;
+                while (next < conv.Messages.Count && conv.Messages[next].Role == MessageRole.Tool) { results++; next++; }
+                if (results < conv.Messages[start].ToolCalls.Count) start = next;
+                else break;
+            }
 
             for (int i = start; i < conv.Messages.Count; i++)
             {

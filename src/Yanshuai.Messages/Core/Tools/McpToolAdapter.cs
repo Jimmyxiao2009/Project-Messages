@@ -14,6 +14,7 @@ namespace Yanshuai.Messages.Core
         private readonly string _toolName;
         private readonly string _name;
         private readonly string _description;
+        private readonly string _schemaJson;
         public override string Name { get { return _name; } }
         public override string Description { get { return _description; } }
         public override ToolGroup Group { get { return ToolGroup.Agent; } }
@@ -24,6 +25,7 @@ namespace Yanshuai.Messages.Core
             _server = server;
             _toolName = toolName;
             _name = BuildName(server, toolName);
+            _schemaJson = schemaJson;
             _description = "MCP[" + (server != null ? server.Name : "") + "/" + toolName + "] "
                 + (string.IsNullOrWhiteSpace(description) ? "调用服务端工具。" : description);
         }
@@ -50,12 +52,14 @@ namespace Yanshuai.Messages.Core
 
         protected override void DescribeParams(ToolSchema schema)
         {
-            string raw = null;
+            string raw = _schemaJson;
             if (_server != null && _server.ToolSchemas != null) _server.ToolSchemas.TryGetValue(_toolName, out raw);
             if (string.IsNullOrWhiteSpace(raw)) return;
             try
             {
                 var root = JObject.Parse(raw);
+                if (root["type"] != null && (string)root["type"] != "object") return;
+                schema.ParametersSchemaJson = raw;
                 var properties = root["properties"] as JObject;
                 if (properties == null) return;
                 var required = new HashSet<string>(StringComparer.Ordinal);

@@ -1,0 +1,147 @@
+using System;
+using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
+using Newtonsoft.Json.Linq;
+using Yanshuai.Messages.Core;
+
+namespace Yanshuai.Messages.Tests
+{
+    public static class UsageAccountingTests
+    {
+        private sealed class UsageTransport : IHttpTransport
+        {
+            public readonly List<HttpRequestSpec> Requests = new List<HttpRequestSpec>();
+            public Task<HttpResponseSpec> SendAsync(HttpRequestSpec request, CancellationToken ct)
+            {
+                Requests.Add(request);
+                var body = request.Url.IndexOf("embeddings", StringComparison.OrdinalIgnoreCase) >= 0
+                    ? "{\"data\":[{\"embedding\":[0.1,0.2,0.3]}]}"
+                    : "{\"choices\":[{\"message\":{\"content\":\"ok\"}}],\"usage\":{\"prompt_tokens\":7,\"completion_tokens\":3}}";
+                return Task.FromResult(new HttpResponseSpec { StatusCode = 200, Body = body });
+            }
+            public Task StreamLinesAsync(HttpRequestSpec request, Func<string, bool> onLine, CancellationToken ct)
+            {
+                Requests.Add(request);
+                onLine("data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}],\"usage\":{\"prompt_tokens\":7,\"completion_tokens\":3}}");
+                onLine("data: [DONE]");
+                return Task.CompletedTask;
+            }
+        }
+
+        private sealed class NoUsageStreamTransport : IHttpTransport
+        {
+            public int Requests;
+            public Task<HttpResponseSpec> SendAsync(HttpRequestSpec request, CancellationToken ct)
+            {
+                Requests++;
+                return Task.FromResult(new HttpResponseSpec { StatusCode = 200, Body = "{\"choices\":[{\"message\":{\"content\":\"ok\"}}]}" });
+            }
+            public Task StreamLinesAsync(HttpRequestSpec request, Func<string, bool> onLine, CancellationToken ct)
+            {
+                Requests++;
+                onLine("data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}");
+                onLine("data: [DONE]");
+                return Task.CompletedTask;
+            }
+        }
+
+        public static void Register()
+        {
+            Runner.Add("用量计量", "流式最终 usage 帧进入请求级记录且不重复累计", delegate
+            {
+                var http = new UsageTransport();
+                var provider = new OpenAiChatProvider(http, NullLogger.Instance);
+                var chunks = new List<UsageInfo>();
+                var request = new ChatRequest
+                {
+                    Api = new ApiProfile { Model = "gpt-4o" },
+                    RequestId = "req-stream"
+                };
+                request.Turns.Add(ChatTurn.User("hi"));
+                var result = provider.StreamAsync(request, delegate (StreamChunk chunk)
+                {
+                    if (chunk.Usage != null) chunks.Add(chunk.Usage);
+                }, CancellationToken.None).GetAwaiter().GetResult();
+                Check.EqualInt(1, chunks.Count, "最终 usage 帧上报一次");
+                Check.EqualInt(7, chunks[0].InputTokens, "流式输入用量");
+                Check.EqualInt(3, result.Usage.OutputTokens, "最终结果保留用量");
+            });
+
+            Runner.Add("用量计量", "TokenTechLog 追加不读回整文件且汇总区分主对话与副手", delegate
+            {
+                var store = new InMemoryFileStore();
+                var log = new TokenTechLog(store, NullLogger.Instance);
+                log.AppendAsync("p", "c", new TechLogEntry { Turn = 1, Model = "main", InputTokens = 10, OutputTokens = 5, ModelCalls = 1 }, CancellationToken.None).GetAwaiter().GetResult();
+                log.AppendAsync("p", "c", new TechLogEntry { Model = "assistant", InputTokens = 4, OutputTokens = 2, ModelCalls = 1, Purpose = "assistant" }, CancellationToken.None).GetAwaiter().GetResult();
+                var summary = log.SummarizeAsync("p", "c", CancellationToken.None).GetAwaiter().GetResult();
+                Check.EqualInt(1, summary.Turns, "副手请求不冒充用户轮次");
+                Check.EqualInt(14, summary.InputTokens, "主副手输入都计入总量");
+                Check.EqualInt(7, summary.OutputTokens, "主副手输出都计入总量");
+                Check.EqualInt(1, summary.AssistantCalls, "副手调用单独计数");
+                Check.True(log.ReadAsync("p", "c", 10, CancellationToken.None).GetAwaiter().GetResult().Count == 2, "两行均保留");
+            });
+
+            Runner.Add("用量计量", "文件列表按字节统计且不读取二进制正文", delegate
+            {
+                var store = new InMemoryFileStore();
+                store.WriteBytesAsync("p/files/blob.bin", new byte[] { 0, 1, 2, 3, 4 }).GetAwaiter().GetResult();
+                var context = new ToolContext { ProfileSlug = "p", Store = store };
+                var result = new FileListTool().InvokeAsync("{}", context, CancellationToken.None).GetAwaiter().GetResult();
+                Check.True(result.Ok, "列表成功");
+                Check.Contains(result.Content, "5 字节", "真实字节大小");
+                Check.False(result.Content.Contains("字)"), "不再把字符数当字节数");
+            });
+
+            Runner.Add("用量计量", "移动和回收会话同步迁移技术日志", delegate
+            {
+                var store = new InMemoryFileStore();
+                var workspace = new Workspace(store, new InMemorySecretStore(), NullLogger.Instance, SystemClock.Instance);
+                workspace.InitializeAsync().GetAwaiter().GetResult();
+                var source = workspace.CreateProfileAsync("source", null).GetAwaiter().GetResult();
+                var target = workspace.CreateProfileAsync("target", null).GetAwaiter().GetResult();
+                var conversation = workspace.CreateConversation(source, "move");
+                workspace.SaveConversationAsync(source.Slug, conversation).GetAwaiter().GetResult();
+                var logPath = TokenTechLog.PathFor(source.Slug, conversation.Id);
+                store.WriteTextAsync(logPath, "{\"input\":3}\n").GetAwaiter().GetResult();
+                var operations = new WorkspaceOperations(workspace, store, NullLogger.Instance, SystemClock.Instance);
+                operations.MoveConversationAsync(source, target, conversation).GetAwaiter().GetResult();
+                Check.False(store.ExistsAsync(logPath).GetAwaiter().GetResult(), "旧日志已迁移");
+                Check.True(store.ExistsAsync(TokenTechLog.PathFor(target.Slug, conversation.Id)).GetAwaiter().GetResult(), "目标日志存在");
+                operations.RecycleConversationAsync(target, conversation).GetAwaiter().GetResult();
+                Check.False(store.ExistsAsync(TokenTechLog.PathFor(target.Slug, conversation.Id)).GetAwaiter().GetResult(), "回收后不残留日志");
+            });
+
+            Runner.Add("用量计量", "Gemini 目录保留输出上限与逐字段来源", delegate
+            {
+                var models = GeminiChatProvider.ParseModelList("{\"models\":[{\"name\":\"models/gemini-2.5-flash\",\"inputTokenLimit\":1048576,\"outputTokenLimit\":65536,\"inputModalities\":[\"text\",\"image\"]}]}");
+                Check.EqualInt(1, models.Count, "解析一个模型");
+                Check.EqualInt(65536, models[0].MaxOutputTokens, "输出上限");
+                Check.Equal("服务端 outputTokenLimit", models[0].MaxOutputTokensSource, "输出来源");
+                Check.True(models[0].Vision == true, "Gemini 图像输入");
+                Check.Equal("服务端 inputModalities", models[0].VisionSource, "视觉来源");
+            });
+
+            Runner.Add("用量计量", "无服务端 usage 时本地估算进入会话与请求记录", delegate
+            {
+                var store = new InMemoryFileStore();
+                var workspace = new Workspace(store, new InMemorySecretStore(), NullLogger.Instance, SystemClock.Instance);
+                workspace.InitializeAsync().GetAwaiter().GetResult();
+                var api = new ApiProfile { Model = "gpt-4o", RequiresApiKey = false };
+                workspace.ApiProfiles.Items.Add(api);
+                var profile = workspace.CreateProfileAsync("usage", null).GetAwaiter().GetResult();
+                profile.Generation.StreamOutput = true;
+                var http = new NoUsageStreamTransport();
+                var chat = new ChatService(workspace, store, NullLogger.Instance, SystemClock.Instance, http, null, null, null, ToolRegistry.CreateDefault());
+                chat.OpenProfileAsync(profile).GetAwaiter().GetResult();
+                var conversation = chat.StartConversationAsync("", false).GetAwaiter().GetResult();
+                var result = chat.SendAsync("hello", null, null, CancellationToken.None).GetAwaiter().GetResult();
+                Check.Equal(AgentOutcome.Completed, result.Outcome, "完成");
+                Check.True(result.Usage.Estimated, "标记估算");
+                Check.True(result.UsageRecords.Count > 0, "请求级估算记录");
+                Check.True(conversation.LastUsage.Estimated, "会话保留估算标记");
+                Check.EqualInt(1, http.Requests, "只发一次主请求");
+            });
+        }
+    }
+}

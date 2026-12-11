@@ -694,10 +694,17 @@ namespace Yanshuai.Messages.Core
         /// </summary>
         public PrunePlan PlanPrune(int maxItems)
         {
+            return PlanPrune(maxItems, MemoryScope.Profile);
+        }
+
+        public PrunePlan PlanPrune(int maxItems, MemoryScope scope)
+        {
             var plan = new PrunePlan();
             if (maxItems <= 0) maxItems = 100;
+            var file = scope == MemoryScope.Global ? _global : _profile;
+            var items = file != null && file.Items != null ? file.Items : new List<MemoryItem>();
 
-            int total = _profile.Items.Count;
+            int total = items.Count;
             if (total <= maxItems)
             {
                 plan.KeepCount = total;
@@ -710,7 +717,7 @@ namespace Yanshuai.Messages.Core
 
             var scored = new List<KeyValuePair<MemoryItem, double>>();
             var now = _clock.UtcNow;
-            foreach (var item in _profile.Items)
+            foreach (var item in items)
             {
                 double recency = 0;
                 var age = (now - item.UpdatedAtUtc).TotalDays;
@@ -737,22 +744,33 @@ namespace Yanshuai.Messages.Core
 
         public void ApplyPrune(PrunePlan plan)
         {
+            ApplyPrune(plan, MemoryScope.Profile);
+        }
+
+        public void ApplyPrune(PrunePlan plan, MemoryScope scope)
+        {
             if (plan == null || plan.ToRemove.Count == 0) return;
             foreach (var item in plan.ToRemove)
             {
-                var found = Find(item.Id, MemoryScope.Profile);
-                if (found != null) Remove(found.Id, MemoryScope.Profile);
+                var found = Find(item.Id, scope);
+                if (found != null) Remove(found.Id, scope);
             }
         }
 
         /// <summary>清理长期没用且不重要的条目（30 天未访问且重要性 ≤0.3）。</summary>
         public int CleanupStale(int staleDays)
         {
+            return CleanupStale(staleDays, MemoryScope.Profile);
+        }
+
+        public int CleanupStale(int staleDays, MemoryScope scope)
+        {
             if (staleDays <= 0) staleDays = 30;
             var cutoff = _clock.UtcNow.AddDays(-staleDays);
             var stale = new List<string>();
+            var items = scope == MemoryScope.Global ? _global.Items : _profile.Items;
 
-            foreach (var item in _profile.Items)
+            foreach (var item in items)
             {
                 if (item.Importance <= 0.3 && item.AccessCount == 0 && item.UpdatedAtUtc < cutoff)
                 {
@@ -762,7 +780,7 @@ namespace Yanshuai.Messages.Core
 
             foreach (var id in stale)
             {
-                Remove(id, MemoryScope.Profile);
+                Remove(id, scope);
             }
             return stale.Count;
         }

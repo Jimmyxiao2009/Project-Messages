@@ -36,6 +36,9 @@ namespace Yanshuai.Messages.Core
         private readonly IUserInteraction _interaction;
         private readonly AgentRunner _runner;
         private readonly SemaphoreSlim _memoryExtractionGate = new SemaphoreSlim(1, 1);
+        private readonly object _usageGate = new object();
+        private readonly List<UsageInfo> _backgroundUsage = new List<UsageInfo>();
+        private bool _backgroundUsageRecorded;
 
         public ChatService(
             Workspace workspace,
@@ -302,10 +305,11 @@ namespace Yanshuai.Messages.Core
 
             // 3) 压缩上下文（如果要）
             var systemPromptPreview = BuildSystemPromptPreview();
+            int contextLimit = ModelContextLimits.GetEffectiveLimit(effectiveApi.Model, effectiveApi.MaxContextTokens);
             if (Profile.Memory.AutoSummarize &&
                 ContextCompressor.ShouldCompact(Conversation,
                     systemPromptPreview,
-                    ModelContextLimits.GetEffectiveLimit(effectiveApi.Model, effectiveApi.MaxContextTokens)))
+                    contextLimit))
             {
                 observer?.StateChanged?.Invoke(RunState.Thinking, "正在压缩上下文");
                 var compact = await CompactAsync(ct).ConfigureAwait(false);
@@ -344,7 +348,8 @@ namespace Yanshuai.Messages.Core
                 Provider = ProviderFactory.Create(effectiveApi, _http, _log),
                 Observer = observer,
                 SubagentDepth = 0,
-                UserInput = text
+                UserInput = text,
+                UsageReporter = RecordUsage
             };
 
             State = RunState.Thinking;
@@ -352,6 +357,8 @@ namespace Yanshuai.Messages.Core
             State = result.Outcome == AgentOutcome.Cancelled || result.Outcome == AgentOutcome.LimitReached ? RunState.Stopped
                   : result.Outcome == AgentOutcome.Failed ? RunState.Failed
                   : RunState.Done;
+            _backgroundUsageRecorded = false;
+            lock (_usageGate) _backgroundUsage.Clear();
 
             // 5) 落盘
             // 服务端没报用量时（流式响应很常见）用本地估算兜底，
@@ -359,6 +366,35 @@ namespace Yanshuai.Messages.Core
             if (result.Usage.Total == 0 && result.FinalMessage != null)
             {
                 EstimateUsage(result);
+            }
+            foreach (var usage in result.UsageRecords)
+            {
+                if (usage.Estimated || usage.Total <= 0) continue;
+                result.Usage.InputTokens += usage.InputTokens;
+                result.Usage.OutputTokens += usage.OutputTokens;
+                result.Usage.CachedTokens += usage.CachedTokens;
+            }
+            var mainUsage = new UsageInfo();
+            foreach (var usage in result.UsageRecords)
+            {
+                if (usage == null || usage.Purpose != "chat") continue;
+                mainUsage.InputTokens += usage.InputTokens;
+                mainUsage.OutputTokens += usage.OutputTokens;
+                mainUsage.CachedTokens += usage.CachedTokens;
+                mainUsage.Estimated = mainUsage.Estimated || usage.Estimated;
+            }
+            result.Usage = mainUsage;
+            if (result.TokenEstimate != null && result.TokenEstimate.Estimated)
+            {
+                result.Usage = result.TokenEstimate.Clone();
+                result.UsageRecords.Add(result.TokenEstimate.Clone());
+                foreach (var usage in result.UsageRecords)
+                {
+                    if (usage == null || usage.Purpose != "chat" || usage.Estimated || usage.Total <= 0) continue;
+                    result.Usage.InputTokens += usage.InputTokens;
+                    result.Usage.OutputTokens += usage.OutputTokens;
+                    result.Usage.CachedTokens += usage.CachedTokens;
+                }
             }
 
             Conversation.TotalInputTokens += result.Usage.InputTokens;
@@ -371,6 +407,29 @@ namespace Yanshuai.Messages.Core
 
             // 5.5) 用量日志。写失败不能影响对话本身，所以 TokenTechLog 内部自己吞异常。
             await RecordTechLogAsync(result, startedAt, effectiveApi, compressed, savedTokens, CancellationToken.None).ConfigureAwait(false);
+            if (TechLog != null && result.UsageRecords != null)
+            {
+                foreach (var usage in result.UsageRecords)
+                {
+                    if (usage.Purpose != "subagent" || usage.Total <= 0) continue;
+                    await TechLog.AppendAsync(ProfileSlug, Conversation.Id, new TechLogEntry
+                    {
+                        At = startedAt,
+                        Turn = TurnCounter,
+                        Model = effectiveApi != null ? effectiveApi.Model : "",
+                        Provider = effectiveApi != null ? effectiveApi.Provider : "",
+                        Host = HostOf(effectiveApi),
+                        InputTokens = usage.InputTokens,
+                        OutputTokens = usage.OutputTokens,
+                        CachedTokens = usage.CachedTokens,
+                        Estimated = usage.Estimated,
+                        DurationMs = 0,
+                        ModelCalls = 1,
+                        RequestId = usage.RequestId,
+                        Purpose = usage.Purpose
+                    }, CancellationToken.None).ConfigureAwait(false);
+                }
+            }
 
             // 6) 记忆抽取（按轮数节流）。先冻结档案、会话、模型与输入快照，
             // 后台请求返回时即使已经切换档案也不会写到当前页面。
@@ -417,6 +476,8 @@ namespace Yanshuai.Messages.Core
                 DurationMs = (long)Math.Max(0, (_clock.UtcNow - startedAt).TotalMilliseconds),
                 ModelCalls = result.Turns,
                 ToolCalls = result.ToolCalls,
+                RequestId = "",
+                Purpose = "chat",
                 Compressed = compressed,
                 SavedTokens = savedTokens,
                 Error = result.Outcome == AgentOutcome.Failed ? result.ErrorCode : "",
@@ -480,6 +541,9 @@ namespace Yanshuai.Messages.Core
             result.Usage.InputTokens = input;
             result.Usage.OutputTokens = output;
             result.Usage.Estimated = true;
+            result.Usage.RequestId = "estimate-" + Guid.NewGuid().ToString("N");
+            result.Usage.Purpose = "chat";
+            result.TokenEstimate = result.Usage.Clone();
 
             if (_log != null)
             {
@@ -815,6 +879,9 @@ namespace Yanshuai.Messages.Core
             var result = await _runner.RunAsync(request, ct).ConfigureAwait(false);
             if (parentTools != null && result.Usage != null && result.Usage.Total > 0)
                 parentTools.ReportSubagentUsage?.Invoke(result.Usage);
+            if (parentTools != null && result.UsageRecords != null)
+                foreach (var usage in result.UsageRecords)
+                    parentTools.ReportUsageRecord?.Invoke(usage);
             if (result.FinalMessage != null && !string.IsNullOrEmpty(result.FinalMessage.Content))
             {
                 return result.FinalMessage.Content;
@@ -827,6 +894,13 @@ namespace Yanshuai.Messages.Core
             if (Conversation == null || Profile == null) return 0;
             return ContextCompressor.EstimateConversationTokens(Conversation, BuildSystemPromptPreview(),
                 Math.Max(0, Conversation.SummarizedUpTo + 1));
+        }
+
+        public int GetContextLimit()
+        {
+            var api = ModelSelection.Resolve(_workspace.ApiProfiles, Profile, Conversation);
+            if (api == null) return ModelContextLimits.DefaultLimit;
+            return ModelContextLimits.GetEffectiveLimit(api.Model, api.MaxContextTokens);
         }
 
         private string BuildSystemPromptPreview()
@@ -885,12 +959,55 @@ namespace Yanshuai.Messages.Core
             {
                 await _workspace.SaveConversationAsync(ProfileSlug, Conversation).ConfigureAwait(false);
             }
+            await FlushBackgroundUsageAsync(CancellationToken.None).ConfigureAwait(false);
             return result;
         }
 
         // ═════════════════════════════════════════════════════════════════
         // 副手模型：起标题、翻译、回复建议、压缩、记忆整理
         // ═════════════════════════════════════════════════════════════════
+
+        private void RecordUsage(UsageInfo usage)
+        {
+            if (usage == null || usage.Total <= 0 || TechLog == null) return;
+            lock (_usageGate)
+            {
+                if (_backgroundUsageRecorded) return;
+                _backgroundUsage.Add(usage.Clone());
+            }
+        }
+
+        private async Task FlushBackgroundUsageAsync(CancellationToken ct)
+        {
+            List<UsageInfo> pending;
+            lock (_usageGate)
+            {
+                if (_backgroundUsageRecorded) return;
+                pending = new List<UsageInfo>(_backgroundUsage);
+                _backgroundUsage.Clear();
+                _backgroundUsageRecorded = true;
+            }
+            var slug = ProfileSlug;
+            var conversationId = Conversation != null ? Conversation.Id : "";
+            foreach (var usage in pending)
+            {
+                if (TechLog == null) continue;
+                await TechLog.AppendAsync(slug, conversationId, new TechLogEntry
+                {
+                    At = _clock.UtcNow,
+                    Model = "",
+                    Provider = "",
+                    InputTokens = usage.InputTokens,
+                    OutputTokens = usage.OutputTokens,
+                    CachedTokens = usage.CachedTokens,
+                    Estimated = usage.Estimated,
+                    DurationMs = 0,
+                    ModelCalls = 1,
+                    RequestId = usage.RequestId,
+                    Purpose = usage.Purpose
+                }, ct).ConfigureAwait(false);
+            }
+        }
 
         /// <summary>当前会话该用的副手模型（请求用副本）。没有可用 Provider 时为 null。</summary>
         public ApiProfile ResolveAssistantApi()
@@ -926,13 +1043,30 @@ namespace Yanshuai.Messages.Core
             var provider = ProviderFactory.Create(api, _http, _log);
             int outputLimit = api.ResolveMetadata(api.Model).MaxOutputTokens;
             if (outputLimit > 0) maxTokens = Math.Min(maxTokens, outputLimit);
-            var request = new ChatRequest { Api = api, ApiKey = apiKey, MaxTokens = maxTokens, Temperature = temperature };
+            var request = new ChatRequest
+            {
+                Api = api,
+                ApiKey = apiKey,
+                RequestId = "assistant-" + Guid.NewGuid().ToString("N"),
+                MaxTokens = maxTokens,
+                Temperature = temperature
+            };
             request.Turns.Add(ChatTurn.System("你是一个精确的文本处理助手，只输出被要求的内容，不要加解释。"));
             request.Turns.Add(ChatTurn.User(prompt));
 
             try
             {
                 var result = await provider.CompleteAsync(request, ct).ConfigureAwait(false);
+                if (result.Usage != null && result.Usage.Total > 0)
+                    RecordUsage(new UsageInfo
+                    {
+                        InputTokens = result.Usage.InputTokens,
+                        OutputTokens = result.Usage.OutputTokens,
+                        CachedTokens = result.Usage.CachedTokens,
+                        Estimated = result.Usage.Estimated,
+                        RequestId = request.RequestId,
+                        Purpose = "assistant"
+                    });
                 return result.Ok ? result.Content : null;
             }
             catch (OperationCanceledException)
@@ -997,6 +1131,7 @@ namespace Yanshuai.Messages.Core
             {
                 await _workspace.SaveConversationAsync(slug, conversation).ConfigureAwait(false);
             }
+            await FlushBackgroundUsageAsync(ct).ConfigureAwait(false);
             return outcome;
         }
 

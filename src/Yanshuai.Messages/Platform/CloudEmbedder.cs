@@ -43,7 +43,7 @@ namespace Yanshuai.Messages.Platform
             {
                 if (_disabled || _http == null || _apiResolver == null) return false;
                 var api = _apiResolver();
-                return api != null && !api.IsAnthropic;   // Anthropic 没有 embeddings 端点
+                return api != null && !api.IsAnthropic && !api.IsGemini;   // Gemini 原生端点与 OpenAI embeddings 不兼容
             }
         }
 
@@ -69,7 +69,6 @@ namespace Yanshuai.Messages.Platform
         public async Task<float[]> EmbedAsync(string text, CancellationToken ct)
         {
             if (!IsAvailable || string.IsNullOrWhiteSpace(text)) return null;
-
             var api = _apiResolver();
             var key = _keyResolver != null ? _keyResolver(api) : "";
             if (string.IsNullOrEmpty(key)) return null;
@@ -78,6 +77,12 @@ namespace Yanshuai.Messages.Platform
             if (string.IsNullOrEmpty(url)) return null;
 
             var model = !string.IsNullOrEmpty(api.SubModel) ? api.SubModel : api.Model;
+            if (!(string.Equals(model, "text-embedding-3-small", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(model, "text-embedding-3-large", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(model, "text-embedding-ada-002", StringComparison.OrdinalIgnoreCase) ||
+                model.IndexOf("embedding", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                model.IndexOf("embed-", StringComparison.OrdinalIgnoreCase) >= 0))
+                return null;
 
             var body = new JObject
             {
@@ -94,6 +99,19 @@ namespace Yanshuai.Messages.Platform
             };
             spec.AddHeader("Authorization", "Bearer " + key);
             spec.AddHeader("Content-Type", "application/json");
+            if (api.CustomHeaders != null)
+                foreach (var header in api.CustomHeaders) spec.AddHeader(header.Key, header.Value);
+            if (api.CustomBody != null)
+            {
+                var extra = JObject.FromObject(api.CustomBody);
+                foreach (var property in extra.Properties())
+                {
+                    if (string.Equals(property.Name, "model", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(property.Name, "input", StringComparison.OrdinalIgnoreCase)) continue;
+                    body[property.Name] = property.Value.DeepClone();
+                }
+                spec.Body = body.ToString();
+            }
 
             try
             {
@@ -188,8 +206,11 @@ namespace Yanshuai.Messages.Platform
                     if (double.TryParse(array[i].ToString(), NumberStyles.Float,
                             CultureInfo.InvariantCulture, out value))
                     {
+                        if (double.IsNaN(value) || double.IsInfinity(value)) return null;
                         result[i] = (float)value;
+                        if (float.IsInfinity(result[i])) return null;
                     }
+                    else return null;
                 }
                 return result;
             }

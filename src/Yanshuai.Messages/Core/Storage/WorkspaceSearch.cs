@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -41,6 +42,7 @@ namespace Yanshuai.Messages.Core
         private readonly ILogger _log;
         private List<IndexedConversation> _conversations;
         private long _cacheRevision = -1;
+        private readonly Dictionary<string, DateTimeOffset> _messageMtimes = new Dictionary<string, DateTimeOffset>(StringComparer.Ordinal);
 
         public WorkspaceSearch(Workspace workspace, IFileStore store, ILogger log)
         {
@@ -59,6 +61,21 @@ namespace Yanshuai.Messages.Core
             query = query.Trim();
             if (_conversations == null || _cacheRevision != _workspace.DataRevision)
                 await RebuildConversationIndexAsync(ct).ConfigureAwait(false);
+            else
+            {
+                // DataRevision 未变时仍核对文件时间，避免外部写入/恢复后继续命中旧正文。
+                bool changed = false;
+                foreach (var conversation in _conversations)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    var path = WorkspaceLayout.ConversationFile(conversation.ProfileSlug, conversation.Id);
+                    if (!await _store.ExistsAsync(path).ConfigureAwait(false)) { changed = true; break; }
+                    var mtime = await _store.GetLastModifiedAsync(path).ConfigureAwait(false);
+                    DateTimeOffset old;
+                    if (!_messageMtimes.TryGetValue(path, out old) || old != mtime) { changed = true; break; }
+                }
+                if (changed) await RebuildConversationIndexAsync(ct).ConfigureAwait(false);
+            }
 
             foreach (var profile in _workspace.Profiles)
             {
@@ -83,6 +100,7 @@ namespace Yanshuai.Messages.Core
                 int perConversation = 0;
                 foreach (var message in conversation.Messages)
                 {
+                    ct.ThrowIfCancellationRequested();
                     int at = (message.Content ?? "").IndexOf(query, StringComparison.CurrentCultureIgnoreCase);
                     if (at < 0) continue;
                     result.Add(new WorkspaceSearchHit
@@ -100,10 +118,13 @@ namespace Yanshuai.Messages.Core
 
             foreach (var profile in _workspace.Profiles)
             {
+                ct.ThrowIfCancellationRequested();
                 var memory = await JsonStore.TryReadAsync<MemoryFile>(_store,
                     WorkspaceLayout.MemoryFile(profile.Slug), _log).ConfigureAwait(false);
                 if (memory != null)
                     foreach (var item in memory.Items)
+                    {
+                        ct.ThrowIfCancellationRequested();
                         if (Contains(item.Text, query))
                         {
                             result.Add(new WorkspaceSearchHit
@@ -113,6 +134,7 @@ namespace Yanshuai.Messages.Core
                             });
                             if (result.Count >= 100) return result;
                         }
+                    }
             }
             var global = await JsonStore.TryReadAsync<MemoryFile>(_store,
                 WorkspaceLayout.SharedGlobalMemory, _log).ConfigureAwait(false);
@@ -132,12 +154,22 @@ namespace Yanshuai.Messages.Core
         private async Task RebuildConversationIndexAsync(CancellationToken ct)
         {
             var rebuilt = new List<IndexedConversation>();
+            var mtimes = new Dictionary<string, DateTimeOffset>(StringComparer.Ordinal);
             foreach (var profile in _workspace.Profiles)
             {
                 ct.ThrowIfCancellationRequested();
                 foreach (var entry in await _workspace.ListConversationsAsync(profile.Slug, true).ConfigureAwait(false))
                 {
                     ct.ThrowIfCancellationRequested();
+                    var path = WorkspaceLayout.ConversationFile(profile.Slug, entry.Id);
+                    var mtime = await _store.GetLastModifiedAsync(path).ConfigureAwait(false);
+                    mtimes[path] = mtime;
+                    if (_conversations != null && _cacheRevision == _workspace.DataRevision && _messageMtimes.TryGetValue(path, out var oldMtime) && oldMtime == mtime)
+                    {
+                        var cached = _conversations.FirstOrDefault(x => x.ProfileId == profile.Id && x.Id == entry.Id);
+                        if (cached != null) rebuilt.Add(cached);
+                        continue;
+                    }
                     var conversation = await _workspace.LoadConversationAsync(profile.Slug, entry.Id).ConfigureAwait(false);
                     if (conversation == null) continue;
                     var indexed = new IndexedConversation
@@ -147,6 +179,7 @@ namespace Yanshuai.Messages.Core
                     };
                     for (int i = 0; i < conversation.Messages.Count; i++)
                     {
+                        ct.ThrowIfCancellationRequested();
                         var message = conversation.Messages[i];
                         if (message == null || string.IsNullOrEmpty(message.Content)) continue;
                         indexed.Messages.Add(new IndexedMessage { Id = message.Id, Index = i, Content = message.Content });
@@ -156,6 +189,8 @@ namespace Yanshuai.Messages.Core
             }
             _conversations = rebuilt;
             _cacheRevision = _workspace.DataRevision;
+            _messageMtimes.Clear();
+            foreach (var pair in mtimes) _messageMtimes[pair.Key] = pair.Value;
         }
 
         private static string Snippet(string text, int at, int queryLength)

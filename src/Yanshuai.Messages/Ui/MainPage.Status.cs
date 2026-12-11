@@ -44,7 +44,7 @@ namespace Yanshuai.Messages.Ui
             ChatSubtitle.Text = _offline ? "离线 · 没有网络连接" : string.IsNullOrEmpty(model) ? "点击选择 Provider 与模型" : api.Name + " · " + model + " ▾";
             ContextWarning.Visibility = Visibility.Collapsed;
             if (conversation == null || api == null) return;
-            int limit = ModelContextLimits.GetEffectiveLimit(model, api.MaxContextTokens);
+            int limit = chat.GetContextLimit();
             int used = chat.EstimateContextTokens();
             if (used >= limit * Limits.CompactThreshold) {
                 ContextWarningText.Text = "上下文约用 " + Math.Min(999, (int)(100.0 * used / limit)) + "%（" + used + " / " + limit + "）";

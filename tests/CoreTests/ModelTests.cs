@@ -30,11 +30,24 @@ namespace Yanshuai.Messages.Tests
                 Check.EqualInt(128000, turbo.ContextWindow, "turbo 命中自己的条目");
             });
 
+            Runner.Add("模型元数据", "准确型号优先于通用能力词", delegate
+            {
+                var exact = ModelMetadataTable.Lookup("gpt-4o");
+                Check.EqualInt(128000, exact.ContextWindow, "完整型号命中自身");
+                Check.True(exact.Vision == true && exact.Reasoning == false, "完整型号能力不被通用词覆盖");
+                var suffixed = ModelMetadataTable.Lookup("gpt-4o-2024-08-06");
+                Check.EqualInt(128000, suffixed.ContextWindow, "带日期后缀仍命中具体型号");
+                Check.EqualInt(128000, ModelMetadataTable.Lookup("deepseek-chat-0324").ContextWindow, "具体型号优先于家族");
+                Check.EqualInt(1048576, ModelMetadataTable.Lookup("gemini-2.5-flash-preview-09-2025").ContextWindow, "最长具体型号");
+            });
+
             Runner.Add("模型元数据", "带后缀的型号也能命中", delegate
             {
                 Check.EqualInt(128000, ModelMetadataTable.Lookup("deepseek-chat-0324").ContextWindow, "带日期后缀");
                 Check.EqualInt(200000, ModelMetadataTable.Lookup("claude-3-5-sonnet-20241022").ContextWindow, "带版本后缀");
                 Check.EqualInt(1048576, ModelMetadataTable.Lookup("gemini-2.5-flash-preview-09-2025").ContextWindow, "带 preview 后缀");
+                Check.EqualInt(128000, ModelContextLimits.GetLimit("gpt-4o-mini"), "窗口口径采用最长具体型号");
+                Check.EqualInt(8192, ModelContextLimits.GetLimit("gpt-4"), "旧型号窗口不被 4o 抢走");
             });
 
             Runner.Add("模型元数据", "家族兜底：不认识的变体落到家族条目", delegate

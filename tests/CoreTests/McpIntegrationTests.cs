@@ -39,6 +39,22 @@ namespace Yanshuai.Messages.Tests
                 Check.True(transport.Requests[2].Headers.ContainsKey("Mcp-Session-Id"), "复用会话");
             });
 
+            Runner.Add("MCP 集成", "复杂 JSON Schema 原样进入四种 Provider 工具定义", delegate
+            {
+                var schema = "{\"type\":\"object\",\"properties\":{\"filter\":{\"oneOf\":[{\"type\":\"string\"},{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"integer\"}},\"required\":[\"id\"]}]},\"tags\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}}},\"required\":[\"filter\"],\"additionalProperties\":false}";
+                var tool = new ToolSchema { Name = "complex", Description = "complex", ParametersSchemaJson = schema };
+                var openai = OpenAiChatProvider.BuildParametersSchema(tool);
+                Check.Equal(schema, openai.ToString(Newtonsoft.Json.Formatting.None), "OpenAI 保留组合 schema");
+                var request = new ChatRequest { Api = new ApiProfile { Model = "m" } };
+                request.Tools.Add(tool);
+                var anthropic = AnthropicChatProvider.BuildRequest(request, false);
+                Check.Contains(anthropic.Body, "oneOf", "Anthropic 保留组合 schema");
+                var gemini = GeminiChatProvider.BuildRequest(request, false);
+                Check.Contains(gemini.Body, "oneOf", "Gemini 保留组合 schema");
+                var responses = OpenAiResponsesProvider.BuildRequest(request, false);
+                Check.Contains(responses.Body, "oneOf", "Responses 保留组合 schema");
+            });
+
             Runner.Add("MCP 集成", "会话失效后重新 Initialize 并重试一次", delegate
             {
                 var transport = new AdapterTransport();

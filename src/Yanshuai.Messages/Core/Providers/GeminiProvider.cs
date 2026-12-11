@@ -176,6 +176,8 @@ namespace Yanshuai.Messages.Core
                     }
 
                     ReadUsage(payload["usageMetadata"], result.Usage);
+                    if (payload["usageMetadata"] != null)
+                        onChunk?.Invoke(new StreamChunk { Usage = result.Usage.Clone() });
 
                     var candidates = payload["candidates"] as JArray;
                     if (candidates == null || candidates.Count == 0) return true;
@@ -690,10 +692,36 @@ namespace Yanshuai.Messages.Core
 
                 var metadata = ModelMetadataTable.Resolve(id);
                 metadata.DisplayName = item["displayName"] != null ? item["displayName"].ToString() : id;
+                metadata.Source = MetadataSource.Server;
+                metadata.Origin = "服务端：Gemini 模型目录";
+                metadata.ModelId = id;
 
                 int window = ReadInt(item["inputTokenLimit"], 0);
-                if (window > 0) metadata.ContextWindow = window;
-
+                if (window > 0)
+                {
+                    metadata.ContextWindow = window;
+                    metadata.ContextWindowSource = "服务端 inputTokenLimit";
+                }
+                int output = ReadInt(item["outputTokenLimit"], 0);
+                if (output > 0)
+                {
+                    metadata.MaxOutputTokens = output;
+                    metadata.MaxOutputTokensSource = "服务端 outputTokenLimit";
+                }
+                var inputs = item["inputModalities"] as JArray;
+                if (inputs != null)
+                {
+                    metadata.InputModalities = new List<string>();
+                    foreach (var input in inputs) metadata.InputModalities.Add(input.ToString());
+                    metadata.Vision = metadata.InputModalities.Contains("image");
+                    metadata.VisionSource = "服务端 inputModalities";
+                }
+                var outputs = item["outputModalities"] as JArray;
+                if (outputs != null)
+                {
+                    metadata.OutputModalities = new List<string>();
+                    foreach (var outputModality in outputs) metadata.OutputModalities.Add(outputModality.ToString());
+                }
                 result.Add(metadata);
             }
 

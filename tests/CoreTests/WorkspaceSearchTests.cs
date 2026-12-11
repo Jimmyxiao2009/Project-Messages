@@ -11,7 +11,8 @@ namespace Yanshuai.Messages.Tests
         {
             Runner.Add("全局搜索", "正文命中定位到消息并在保存后失效缓存", delegate
             {
-                var workspace = new Workspace(new InMemoryFileStore(), new InMemorySecretStore(), NullLogger.Instance, SystemClock.Instance);
+                var store = new InMemoryFileStore();
+                var workspace = new Workspace(store, new InMemorySecretStore(), NullLogger.Instance, SystemClock.Instance);
                 workspace.InitializeAsync().GetAwaiter().GetResult();
                 var profile = workspace.CreateProfileAsync("测试", "test").GetAwaiter().GetResult();
                 var conversation = workspace.CreateConversation(profile, "会话");
@@ -27,6 +28,10 @@ namespace Yanshuai.Messages.Tests
                 workspace.SaveConversationAsync(profile.Slug, conversation).GetAwaiter().GetResult();
                 hits = workspace.Search.SearchAsync("另一个词", CancellationToken.None).GetAwaiter().GetResult();
                 Check.EqualInt(1, hits.Count, "缓存已失效并能搜到新内容");
+                var directPath = WorkspaceLayout.ConversationFile(profile.Slug, conversation.Id);
+                store.WriteTextAsync(directPath, store.ReadTextAsync(directPath).GetAwaiter().GetResult().Replace("另一个词", "外部写入词")).GetAwaiter().GetResult();
+                hits = workspace.Search.SearchAsync("外部写入词", CancellationToken.None).GetAwaiter().GetResult();
+                Check.EqualInt(1, hits.Count, "外部直接写入也能发现");
             });
         }
     }

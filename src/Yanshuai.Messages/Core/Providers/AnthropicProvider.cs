@@ -118,7 +118,11 @@ namespace Yanshuai.Messages.Core
                     if (type == "message_start")
                     {
                         var usage = payload["message"] != null ? payload["message"]["usage"] : null;
-                        if (usage != null) ReadUsage(usage, result.Usage);
+                        if (usage != null)
+                        {
+                            ReadUsage(usage, result.Usage);
+                            onChunk?.Invoke(new StreamChunk { Usage = result.Usage.Clone() });
+                        }
                         return true;
                     }
 
@@ -188,7 +192,11 @@ namespace Yanshuai.Messages.Core
                     if (type == "message_delta")
                     {
                         var usage = payload["usage"];
-                        if (usage != null) ReadUsage(usage, result.Usage, true);
+                        if (usage != null)
+                        {
+                            ReadUsage(usage, result.Usage, true);
+                            onChunk?.Invoke(new StreamChunk { Usage = result.Usage.Clone() });
+                        }
                         return true;
                     }
 

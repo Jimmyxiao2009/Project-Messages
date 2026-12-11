@@ -436,6 +436,7 @@ namespace Yanshuai.Messages.Ui.Pages
                 ? stored.Clone() : initial != null && entry != null && initial.ModelMetadataCache.TryGetValue(entry.ModelId, out stored) && stored.Source == MetadataSource.Manual
                 ? stored.Clone() : new ModelMetadata();
             Text("能力来源：" + SourceLabel(effective.Source) + " · " + effective.Origin, true);
+            if (entry != null) Text("字段依据：" + effective.SourceSummary, true);
             if (entry != null) Text("当前能力：" + entry.Badges + (effective.MaxOutputTokens > 0 ? " · 输出上限 " + effective.MaxOutputTokens : ""), true);
             Text("服务端没有提供的字段可能采用内置参考。未知能力可手动指定；刷新不会覆盖手动设置。", true);
             if (!manual) {

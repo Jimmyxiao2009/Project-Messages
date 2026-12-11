@@ -102,6 +102,15 @@ namespace Yanshuai.Messages.Ui.Pages
                         memory.ApplyPrune(plan); await memory.SaveAsync(); Finish();
                     }
                 });
+                Command("整理全局记忆", Symbol.Accept, async delegate {
+                    RequireIdle();
+                    var globalPlan = memory.PlanPrune(Context.Profile != null ? Context.Profile.Memory.MaxMemories : 100, MemoryScope.Global);
+                    Text("全局记忆将保留 " + globalPlan.KeepCount + " 条，待移除 " + globalPlan.ToRemove.Count + " 条。");
+                    foreach (var item in globalPlan.ToRemove) Text(item.Text);
+                    if (globalPlan.ToRemove.Count > 0 && await Confirm("整理全局记忆？", "将移除预览中的 " + globalPlan.ToRemove.Count + " 条全局记忆。")) {
+                        memory.ApplyPrune(globalPlan, MemoryScope.Global); await memory.SaveGlobalAsync(); Finish();
+                    }
+                });
             } else {
                 Title("记忆索引", "记忆");
                 Text(memory.ProfileCount + " 条档案记忆 · " + memory.GlobalCount + " 条全局记忆");
@@ -111,7 +120,7 @@ namespace Yanshuai.Messages.Ui.Pages
                     RequireIdle();
                     if (!S.Embedder.IsAvailable) throw new InvalidOperationException("嵌入服务不可用。");
                     memory.ResetVectors(); var count = await memory.IndexVectorsAsync(Lifetime.Token);
-                    await memory.SaveAsync(); Status.Text = "已索引 " + count + " 条。";
+                    await memory.SaveAsync(); await memory.SaveGlobalAsync(); Status.Text = "已索引 " + count + " 条。";
                 });
             }
             return Task.CompletedTask;

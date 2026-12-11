@@ -107,6 +107,7 @@ namespace Yanshuai.Messages.Tests
         // 与真实文件系统一样只保留一份数据，才是可信的替身。
         private readonly Dictionary<string, byte[]> _files = new Dictionary<string, byte[]>(StringComparer.Ordinal);
         private readonly object _gate = new object();
+        private long _revision;
 
         public int WriteCount { get; private set; }
         public int MoveCount { get; private set; }
@@ -135,9 +136,49 @@ namespace Yanshuai.Messages.Tests
             lock (_gate)
             {
                 _files[Norm(relativePath)] = bytes;
+                Interlocked.Increment(ref _revision);
                 WriteCount++;
             }
             return Task.CompletedTask;
+        }
+
+        public Task AppendTextAsync(string relativePath, string content)
+        {
+            var bytes = Encoding.UTF8.GetBytes(content ?? string.Empty);
+            lock (_gate)
+            {
+                var key = Norm(relativePath);
+                byte[] existing;
+                if (_files.TryGetValue(key, out existing))
+                {
+                    var merged = new byte[existing.Length + bytes.Length];
+                    Buffer.BlockCopy(existing, 0, merged, 0, existing.Length);
+                    Buffer.BlockCopy(bytes, 0, merged, existing.Length, bytes.Length);
+                    _files[key] = merged;
+                }
+                else _files[key] = bytes;
+                WriteCount++;
+            }
+            return Task.CompletedTask;
+        }
+
+        public Task<long> GetLengthAsync(string relativePath)
+        {
+            lock (_gate)
+            {
+                byte[] data;
+                if (!_files.TryGetValue(Norm(relativePath), out data)) throw new System.IO.FileNotFoundException(relativePath);
+                return Task.FromResult((long)data.Length);
+            }
+        }
+
+        public Task<DateTimeOffset> GetLastModifiedAsync(string relativePath)
+        {
+            lock (_gate)
+            {
+                if (!_files.ContainsKey(Norm(relativePath))) throw new System.IO.FileNotFoundException(relativePath);
+                return Task.FromResult(new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero).AddTicks(Interlocked.Read(ref _revision)));
+            }
         }
 
         public Task<byte[]> ReadBytesAsync(string relativePath)

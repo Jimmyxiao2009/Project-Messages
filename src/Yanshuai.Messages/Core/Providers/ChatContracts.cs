@@ -94,6 +94,8 @@ namespace Yanshuai.Messages.Core
         public string Name { get; set; } = "";
         public string Description { get; set; } = "";
         public List<ToolParameter> Parameters { get; set; }
+        /// <summary>MCP 等外部工具的原始 JSON Schema；存在时优先于扁平参数列表。</summary>
+        public string ParametersSchemaJson { get; set; } = "";
 
         public ToolSchema()
         {
@@ -131,6 +133,8 @@ namespace Yanshuai.Messages.Core
     {
         public ApiProfile Api { get; set; }
         public string ApiKey { get; set; } = "";
+        /// <summary>本次请求的稳定 ID，用于请求级用量与日志关联；不发送给服务端。</summary>
+        public string RequestId { get; set; } = "";
         public List<ChatTurn> Turns { get; set; }
         /// <summary>空表示不使用工具（走纯对话，可流式）。</summary>
         public List<ToolSchema> Tools { get; set; }
@@ -200,6 +204,8 @@ namespace Yanshuai.Messages.Core
         public string ContentDelta { get; set; }
         public string ReasoningDelta { get; set; }
         public string ReasoningSignatureDelta { get; set; }
+        /// <summary>服务端在流式帧里上报的累计用量；没有则为 null。</summary>
+        public UsageInfo Usage { get; set; }
     }
 
     public interface IChatProvider

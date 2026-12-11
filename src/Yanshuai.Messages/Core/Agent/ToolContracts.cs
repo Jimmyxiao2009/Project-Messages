@@ -75,6 +75,8 @@ namespace Yanshuai.Messages.Core
         /// <summary>子代理执行入口，由 AgentRunner 注入，避免工具反向依赖 runner。</summary>
         public Func<string, CancellationToken, Task<string>> RunSubagentAsync { get; set; }
         public Action<UsageInfo> ReportSubagentUsage { get; set; }
+        /// <summary>子代理每次模型调用的明细，供父轮请求级计量。</summary>
+        public Action<UsageInfo> ReportUsageRecord { get; set; }
 
         /// <summary>脚本运行时（桌面是桩，真机是 PyUwp）。为空则 run_python 不可用。</summary>
         public IScriptRuntime ScriptRuntime { get; set; }

@@ -45,8 +45,11 @@ namespace Yanshuai.Messages.Core
         }
         public async Task<bool> ExistsAsync(string path){var t=await ResolveAsync(path,false);return await t.Store.ExistsAsync(t.Path);}
         public async Task<string> ReadTextAsync(string path){var t=await ResolveAsync(path,false);return await t.Store.ReadTextAsync(t.Path);}
+        public async Task<long> GetLengthAsync(string path){var t=await ResolveAsync(path,false);return await t.Store.GetLengthAsync(t.Path);}
+        public async Task<DateTimeOffset> GetLastModifiedAsync(string path){var t=await ResolveAsync(path,false);return await t.Store.GetLastModifiedAsync(t.Path);}
         public async Task<byte[]> ReadBytesAsync(string path){var t=await ResolveAsync(path,false);return await t.Store.ReadBytesAsync(t.Path);}
         public async Task WriteTextAsync(string path,string content){var t=await ResolveAsync(path,true);await t.Store.WriteTextAsync(t.Path,content);}
+        public async Task AppendTextAsync(string path,string content){var t=await ResolveAsync(path,true);await t.Store.AppendTextAsync(t.Path,content);}
         public async Task WriteBytesAsync(string path,byte[] data){var t=await ResolveAsync(path,true);await t.Store.WriteBytesAsync(t.Path,data);}
         public async Task DeleteAsync(string path){var t=await ResolveAsync(path,true);await t.Store.DeleteAsync(t.Path);}
         public async Task EnsureDirectoryAsync(string path){var t=await ResolveAsync(path,true);await t.Store.EnsureDirectoryAsync(t.Path);}

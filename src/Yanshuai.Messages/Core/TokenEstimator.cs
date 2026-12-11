@@ -89,55 +89,10 @@ namespace Yanshuai.Messages.Core
     {
         public const int DefaultLimit = 32000;
 
-        private static readonly string[][] Table = new string[][]
-        {
-            new[] { "gpt-4o-mini",            "128000" },
-            new[] { "gpt-4o",                 "128000" },
-            new[] { "gpt-4.1",                "1047576" },
-            new[] { "gpt-4-turbo",            "128000" },
-            new[] { "gpt-3.5",                "16385" },
-            new[] { "o1",                     "200000" },
-            new[] { "o3",                     "200000" },
-            new[] { "o4-mini",                "200000" },
-            new[] { "claude-3-5-sonnet",      "200000" },
-            new[] { "claude-3-5-haiku",       "200000" },
-            new[] { "claude-3-7-sonnet",      "200000" },
-            new[] { "claude-sonnet-4",        "200000" },
-            new[] { "claude-opus-4",          "200000" },
-            new[] { "claude-haiku-4",         "200000" },
-            new[] { "deepseek-chat",          "128000" },
-            new[] { "deepseek-reasoner",      "128000" },
-            new[] { "deepseek-r1",            "64000" },
-            new[] { "deepseek-v3",            "64000" },
-            new[] { "qwen3",                  "131072" },
-            new[] { "qwen2.5",                "131072" },
-            new[] { "qwen-max",               "32768" },
-            new[] { "glm-4",                  "128000" },
-            new[] { "moonshot",               "131072" },
-            new[] { "kimi",                   "131072" },
-            new[] { "llama-3.3-70b",          "131072" },
-            new[] { "llama-3.1",              "131072" },
-            new[] { "gemini-2.5",             "1048576" },
-            new[] { "gemini-2.0",             "1048576" },
-            new[] { "gemini-1.5",             "1048576" },
-            new[] { "grok-3",                 "131072" },
-            new[] { "mistral-large",          "131072" },
-            new[] { "yi-large",               "32768" }
-        };
-
         public static int GetLimit(string modelName)
         {
-            if (string.IsNullOrEmpty(modelName)) return DefaultLimit;
-            var name = modelName.ToLowerInvariant();
-            foreach (var row in Table)
-            {
-                if (name.IndexOf(row[0], StringComparison.Ordinal) >= 0)
-                {
-                    int v;
-                    if (int.TryParse(row[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out v)) return v;
-                }
-            }
-            return DefaultLimit;
+            var metadata = ModelMetadataTable.Lookup(modelName);
+            return metadata != null && metadata.ContextWindow > 0 ? metadata.ContextWindow : DefaultLimit;
         }
 
         /// <summary>档案里显式配了 MaxContextTokens 就用它，否则查表。</summary>

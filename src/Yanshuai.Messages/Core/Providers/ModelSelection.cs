@@ -19,7 +19,11 @@ namespace Yanshuai.Messages.Core
             if (conversation != null && !string.IsNullOrEmpty(conversation.ModelOverride)) api.Model = conversation.ModelOverride;
             var metadata = source.ResolveMetadata(api.Model);
             if (metadata.ContextWindow > 0) api.MaxContextTokens = metadata.ContextWindow;
+            if (metadata.MaxOutputTokens > 0) api.MaxOutputTokens = metadata.MaxOutputTokens;
             if (metadata.Vision.HasValue) api.VisionEnabled = metadata.Vision.Value;
+            if (profile != null && profile.Api != null && profile.Api.MaxOutputTokens > 0 &&
+                (conversation == null || string.IsNullOrEmpty(conversation.ModelOverride)) && !conversationProvider)
+                api.MaxOutputTokens = profile.Api.MaxOutputTokens;
             if (profile != null && profile.Api.MaxContextTokens > 0 &&
                 (conversation == null || string.IsNullOrEmpty(conversation.ModelOverride)) && !conversationProvider)
                 api.MaxContextTokens = profile.Api.MaxContextTokens;

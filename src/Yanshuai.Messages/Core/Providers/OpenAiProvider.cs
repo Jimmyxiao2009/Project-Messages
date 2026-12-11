@@ -114,7 +114,11 @@ namespace Yanshuai.Messages.Core
                     }
 
                     var usage = payload["usage"];
-                    if (usage != null && usage.Type != JTokenType.Null) ReadUsage(usage, result.Usage);
+                    if (usage != null && usage.Type != JTokenType.Null)
+                    {
+                        ReadUsage(usage, result.Usage);
+                        onChunk?.Invoke(new StreamChunk { Usage = result.Usage.Clone() });
+                    }
 
                     var choices = payload["choices"] as JArray;
                     if (choices == null || choices.Count == 0) return true;
@@ -382,6 +386,16 @@ namespace Yanshuai.Messages.Core
 
         public static JObject BuildParametersSchema(ToolSchema tool)
         {
+            if (tool != null && !string.IsNullOrWhiteSpace(tool.ParametersSchemaJson))
+            {
+                try
+                {
+                    var raw = JObject.Parse(tool.ParametersSchemaJson);
+                    if (raw["type"] != null && (string)raw["type"] != "object") throw new InvalidOperationException();
+                    return raw;
+                }
+                catch (Exception) { }
+            }
             var properties = new JObject();
             var required = new JArray();
 

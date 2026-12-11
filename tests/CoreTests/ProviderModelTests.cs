@@ -74,7 +74,23 @@ namespace Yanshuai.Messages.Tests
                 var unknown=ModelCatalog.ParseServerEntry(JObject.Parse("{\"id\":\"unknown-model-xyz\"}"));
                 Check.True(unknown.Vision==null && unknown.Tools==null,"没有信息时保持未知");
                 var parameters=ModelCatalog.ParseServerEntry(JObject.Parse("{\"id\":\"gpt-4o\",\"supported_parameters\":[\"temperature\"]}"));
-                Check.True(parameters.Tools==false,"服务端能力清单没有工具");
+                Check.True(parameters.Tools==true,"参数清单不是否定清单，保留内置已知工具能力");
+                Check.True(parameters.ToolsSource=="内置表：gpt-4o","保留字段原有来源");
+                var unknownParameters=ModelCatalog.ParseServerEntry(JObject.Parse("{\"id\":\"new-provider-model\",\"supported_parameters\":[\"temperature\"]}"));
+                Check.True(unknownParameters.Tools==null && unknownParameters.Reasoning==null,"未知模型不能因参数清单缺项被判为不支持");
+                Check.True(unknownParameters.ToolsSource=="","未知字段没有来源");
+            });
+            Runner.Add("Provider 模型", "参数清单不作否定推断并记录逐字段来源", delegate {
+                var parameters=ModelCatalog.ParseServerEntry(JObject.Parse("{\"id\":\"gpt-4o\",\"supported_parameters\":[\"temperature\"]}"));
+                Check.True(parameters.Tools==true,"参数清单不是否定清单，保留内置已知工具能力");
+                Check.True(parameters.ToolsSource=="内置表：gpt-4o","保留字段原有来源");
+                var unknownParameters=ModelCatalog.ParseServerEntry(JObject.Parse("{\"id\":\"new-provider-model\",\"supported_parameters\":[\"temperature\"]}"));
+                Check.True(unknownParameters.Tools==null && unknownParameters.Reasoning==null,"未知模型不能因参数清单缺项被判为不支持");
+                Check.True(unknownParameters.ToolsSource=="","未知字段没有来源");
+                var merged=ModelCatalog.ParseServerEntry(JObject.Parse("{\"id\":\"gpt-4o\",\"context_length\":4096,\"supported_parameters\":[\"temperature\"]}"));
+                Check.True(merged.ContextWindowSource=="服务端" && merged.VisionSource=="内置表：gpt-4o","不同字段可来自不同层");
+                Check.Contains(merged.SourceSummary,"窗口=服务端","来源摘要可解释");
+                Check.Contains(merged.SourceSummary,"图片=内置表","内置回退也可解释");
             });
             Runner.Add("Provider 模型", "刷新模型保留旧版手动覆盖与手动模型", delegate {
                 var api=new ApiProfile { Model="manual" };

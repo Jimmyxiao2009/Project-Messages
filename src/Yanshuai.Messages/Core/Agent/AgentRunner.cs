@@ -73,6 +73,8 @@ namespace Yanshuai.Messages.Core
         /// <summary>整轮累计 token 上限，0 表示不限。</summary>
         public int MaxTotalTokens { get; set; }
         public UsageInfo SubagentUsage { get; } = new UsageInfo();
+        public List<UsageInfo> UsageRecords { get; } = new List<UsageInfo>();
+        public Action<UsageInfo> UsageReporter { get; set; }
 
         public AgentRunRequest()
         {
@@ -98,6 +100,9 @@ namespace Yanshuai.Messages.Core
         /// <summary>这一轮里实际执行过的工具调用次数（含失败与被拒的）。</summary>
         public int ToolCalls { get; set; }
         public UsageInfo Usage { get; set; }
+        public UsageInfo TokenEstimate { get; set; }
+        /// <summary>每次模型调用的用量明细；媒体/ Embedding 等非模型请求由各自上报器补充。</summary>
+        public List<UsageInfo> UsageRecords { get; } = new List<UsageInfo>();
         /// <summary>本轮新增的消息条数，供调用方判断要不要保存。</summary>
         public int AppendedMessages { get; set; }
 
@@ -152,7 +157,7 @@ namespace Yanshuai.Messages.Core
                 var outcome = useTools
                     ? await RunToolLoopAsync(request, ct).ConfigureAwait(false)
                     : await RunStreamingAsync(request, ct).ConfigureAwait(false);
-                AddUsage(outcome.Usage, request.SubagentUsage);
+                AddUsage(outcome.Usage, outcome.TokenEstimate);
                 return outcome;
             }
             catch (OperationCanceledException)
@@ -176,11 +181,14 @@ namespace Yanshuai.Messages.Core
             var assembled = PromptAssembler.Build(request.PromptContext);
             bool stream = request.Profile.Generation.StreamOutput;
             var chat = BuildChatRequest(request, assembled, null, stream);
+            chat.RequestId = NewRequestId("chat");
 
             var accumulator = new StreamAccumulator();
+            UsageInfo streamedUsage = null;
             Action<StreamChunk> onChunk = delegate (StreamChunk chunk)
             {
                 if (chunk == null) return;
+                if (chunk.Usage != null) streamedUsage = chunk.Usage.Clone();
 
                 if (!string.IsNullOrEmpty(chunk.ContentDelta))
                 {
@@ -198,6 +206,12 @@ namespace Yanshuai.Messages.Core
                 : await request.Provider.CompleteAsync(chat, ct).ConfigureAwait(false);
 
             AddUsage(result.Usage, response.Usage);
+            if (stream && response.Usage.Total == 0 && streamedUsage != null)
+            {
+                response.Usage = streamedUsage;
+                AddUsage(result.Usage, streamedUsage);
+            }
+            RecordUsage(request, result, chat.RequestId, response.Usage);
 
             if (!response.Ok)
             {
@@ -257,14 +271,17 @@ namespace Yanshuai.Messages.Core
                 // 非流式分支 —— 用户感知就是"完全没有流式了，每句都要等整段到齐"。
                 bool stream = request.Profile.Generation.StreamOutput;
                 var chat = BuildChatRequest(request, assembled, schemas, stream);
+                chat.RequestId = NewRequestId("tools");
 
                 ChatResult response;
+                UsageInfo streamedUsage = null;
                 if (stream)
                 {
                     var accumulator = new StreamAccumulator();
                     Action<StreamChunk> onChunk = delegate (StreamChunk chunk)
                     {
                         if (chunk == null) return;
+                        if (chunk.Usage != null) streamedUsage = chunk.Usage.Clone();
                         if (!string.IsNullOrEmpty(chunk.ContentDelta))
                         {
                             accumulator.AppendContent(chunk.ContentDelta);
@@ -283,6 +300,12 @@ namespace Yanshuai.Messages.Core
                     response = await request.Provider.CompleteAsync(chat, ct).ConfigureAwait(false);
                 }
                 AddUsage(result.Usage, response.Usage);
+                if (stream && response.Usage.Total == 0 && streamedUsage != null)
+                {
+                    response.Usage = streamedUsage;
+                    AddUsage(result.Usage, streamedUsage);
+                }
+                RecordUsage(request, result, chat.RequestId, response.Usage);
 
                 if (!response.Ok)
                 {
@@ -372,7 +395,17 @@ namespace Yanshuai.Messages.Core
 
                 result.ToolCalls += response.ToolCalls.Count;
                 if (request.Tools != null)
+                {
                     request.Tools.ReportSubagentUsage = delegate (UsageInfo usage) { AddUsage(request.SubagentUsage, usage); };
+                    request.Tools.ReportUsageRecord = delegate (UsageInfo usage)
+                    {
+                        if (usage == null) return;
+                        var record = usage.Clone();
+                        record.Purpose = "subagent";
+                        request.UsageRecords.Add(record);
+                        request.UsageReporter?.Invoke(record);
+                    };
+                }
 
                 // 同一轮的多个工具并行；轮与轮之间严格串行
                 var executions = new List<Task<ToolExecution>>();
@@ -431,10 +464,15 @@ namespace Yanshuai.Messages.Core
 
             observer.StateChanged?.Invoke(RunState.Thinking, "工具已达轮次上限，正在整理结果");
             var wrapUp = BuildChatRequest(request, PromptAssembler.Build(request.PromptContext), null, false);
+            wrapUp.RequestId = NewRequestId("wrapup");
             var instruction = ChatTurn.User("已达到工具轮次上限。请仅根据已有工具结果汇报已完成事项、尚未完成的事项及下一步。");
             wrapUp.Turns.Add(instruction);
             var summary = await request.Provider.CompleteAsync(wrapUp, ct).ConfigureAwait(false);
-            if (summary != null) AddUsage(result.Usage, summary.Usage);
+            if (summary != null)
+            {
+                AddUsage(result.Usage, summary.Usage);
+                RecordUsage(request, result, wrapUp.RequestId, summary.Usage);
+            }
             return AppendLimit(request, result, "已达到 " + maxTurns.ToString(CultureInfo.InvariantCulture) +
                 " 轮工具调用上限。可以发送消息继续。", summary != null && summary.Ok ? summary.Content : "");
         }
@@ -668,7 +706,9 @@ namespace Yanshuai.Messages.Core
             chat.TopP = profile.Api.TopP;
             chat.MaxTokens = profile.Api.MaxTokens;
             int outputLimit = api.ResolveMetadata(api.Model).MaxOutputTokens;
+            if (api.MaxOutputTokens > 0) outputLimit = outputLimit > 0 ? Math.Min(outputLimit, api.MaxOutputTokens) : api.MaxOutputTokens;
             if (outputLimit > 0 && chat.MaxTokens.HasValue && chat.MaxTokens.Value > outputLimit) chat.MaxTokens = outputLimit;
+            if (outputLimit > 0 && !chat.MaxTokens.HasValue) chat.MaxTokens = outputLimit;
 
             if (profile.Api.CustomBody != null)
             {
@@ -686,12 +726,29 @@ namespace Yanshuai.Messages.Core
             return ModelSelection.ResolveVision(profile, api);
         }
 
+        private static string NewRequestId(string purpose)
+        {
+            return purpose + "-" + Guid.NewGuid().ToString("N");
+        }
+
+        private static void RecordUsage(AgentRunRequest request, AgentRunResult result, string requestId, UsageInfo usage)
+        {
+            if (usage == null || usage.Total <= 0) return;
+            var record = usage.Clone();
+            record.RequestId = requestId;
+            record.Purpose = "chat";
+            result.UsageRecords.Add(record);
+            request.UsageRecords.Add(record);
+            request.UsageReporter?.Invoke(record);
+        }
+
         private static void AddUsage(UsageInfo target, UsageInfo source)
         {
             if (source == null) return;
             target.InputTokens += source.InputTokens;
             target.OutputTokens += source.OutputTokens;
             target.CachedTokens += source.CachedTokens;
+            target.Estimated = target.Estimated || source.Estimated;
         }
     }
 }

@@ -54,6 +54,10 @@ namespace Yanshuai.Messages.Core
         /// <summary>错误码（成功为空）。</summary>
         [JsonProperty("error")] public string Error { get; set; } = "";
 
+        [JsonProperty("requestId")] public string RequestId { get; set; } = "";
+        /// <summary>chat / subagent / assistant（标题、建议、压缩、记忆等副手请求）。</summary>
+        [JsonProperty("purpose")] public string Purpose { get; set; } = "chat";
+
         /// <summary>是否流式。</summary>
         [JsonProperty("stream")] public bool Stream { get; set; }
     }
@@ -68,6 +72,7 @@ namespace Yanshuai.Messages.Core
         public long TotalDurationMs { get; set; }
         public int ModelCalls { get; set; }
         public int ToolCalls { get; set; }
+        public int AssistantCalls { get; set; }
         public int EstimatedTurns { get; set; }
         public int FailedTurns { get; set; }
         public int SavedTokens { get; set; }
@@ -116,16 +121,8 @@ namespace Yanshuai.Messages.Core
             {
                 var path = PathFor(profileSlug, conversationId);
 
-                var existing = "";
-                if (await _store.ExistsAsync(path).ConfigureAwait(false))
-                {
-                    existing = await _store.ReadTextAsync(path).ConfigureAwait(false);
-                }
-
                 var line = JsonStore.SerializeCompact(entry);
-                var text = string.IsNullOrEmpty(existing) ? line + "\n" : existing + line + "\n";
-
-                await _store.WriteTextAsync(path, text).ConfigureAwait(false);
+                await _store.AppendTextAsync(path, line + "\n").ConfigureAwait(false);
             }
             catch (Exception ex)
             {
@@ -192,7 +189,17 @@ namespace Yanshuai.Messages.Core
             foreach (var entry in entries)
             {
                 if (entry == null) continue;
-                summary.Turns++;
+                if (string.Equals(entry.Purpose, "chat", StringComparison.OrdinalIgnoreCase) || entry.Turn > 0) summary.Turns++;
+                if (!string.Equals(entry.Purpose, "chat", StringComparison.OrdinalIgnoreCase) && entry.Turn <= 0)
+                {
+                    summary.InputTokens += entry.InputTokens;
+                    summary.OutputTokens += entry.OutputTokens;
+                    summary.CachedTokens += entry.CachedTokens;
+                    summary.ModelCalls += entry.ModelCalls;
+                    if (entry.Purpose == "assistant") summary.AssistantCalls += entry.ModelCalls;
+                    if (entry.Estimated) summary.EstimatedTurns++;
+                    continue;
+                }
                 summary.InputTokens += entry.InputTokens;
                 summary.OutputTokens += entry.OutputTokens;
                 summary.CachedTokens += entry.CachedTokens;
@@ -238,6 +245,8 @@ namespace Yanshuai.Messages.Core
             sb.Append("平均每轮：").Append(summary.AverageTokensPerTurn).Append(" token\n");
             sb.Append("模型调用：").Append(summary.ModelCalls).Append(" 次，工具调用 ")
               .Append(summary.ToolCalls).Append(" 次\n");
+            if (summary.AssistantCalls > 0)
+                sb.Append("副手调用：").Append(summary.AssistantCalls).Append(" 次\n");
             sb.Append("总耗时：").Append(summary.TotalSeconds).Append(" 秒\n");
 
             if (summary.EstimatedTurns > 0)
@@ -259,6 +268,8 @@ namespace Yanshuai.Messages.Core
                 foreach (var entry in entries)
                 {
                     sb.Append('#').Append(entry.Turn).Append(' ');
+                    if (string.Equals(entry.Purpose, "assistant", StringComparison.OrdinalIgnoreCase))
+                        sb.Append("[副手] ");
                     sb.Append(entry.Model).Append("  ");
                     sb.Append(entry.InputTokens).Append('+').Append(entry.OutputTokens).Append(" token  ");
                     sb.Append((entry.DurationMs / 1000.0).ToString("0.0", CultureInfo.InvariantCulture)).Append("s");

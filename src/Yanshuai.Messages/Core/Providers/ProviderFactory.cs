@@ -263,12 +263,25 @@ namespace Yanshuai.Messages.Core
             if (window > 0)
             {
                 metadata.ContextWindow = window;
+                metadata.ContextWindowSource = "服务端";
                 fromServer = true;
                 origin.Add("窗口");
             }
             int output = FirstInt(item, "max_output_tokens", "max_completion_tokens", "output_token_limit", "outputTokenLimit");
             if (output == 0 && item["top_provider"] is JObject) output = FirstInt(item["top_provider"], "max_completion_tokens");
-            if (output > 0) { metadata.MaxOutputTokens = output; fromServer = true; origin.Add("输出上限"); }
+            if (output > 0) { metadata.MaxOutputTokens = output; metadata.MaxOutputTokensSource = "服务端"; fromServer = true; origin.Add("输出上限"); }
+            if (metadata.MaxOutputTokens <= 0)
+            {
+                var maxTokens = item["max_tokens"] ?? item["maxTokens"];
+                int parsed;
+                if (maxTokens != null && int.TryParse(maxTokens.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out parsed) && parsed > 0)
+                {
+                    metadata.MaxOutputTokens = parsed;
+                    metadata.MaxOutputTokensSource = "服务端 max_tokens";
+                    fromServer = true;
+                    origin.Add("输出上限");
+                }
+            }
 
             var pricing = item["pricing"];
             if (pricing is JObject)
@@ -280,6 +293,7 @@ namespace Yanshuai.Messages.Core
                 if (hasPrompt || hasCompletion)
                 {
                     metadata.PriceTier = PriceTierOf(prompt, completion);
+                    metadata.PriceTierSource = "服务端";
                     fromServer = true;
                     origin.Add("价格");
                 }
@@ -289,6 +303,7 @@ namespace Yanshuai.Messages.Core
             if (vision.HasValue)
             {
                 metadata.Vision = vision;
+                metadata.VisionSource = "服务端";
                 fromServer = true;
                 origin.Add("模态");
             }
@@ -296,27 +311,31 @@ namespace Yanshuai.Messages.Core
             var parameters = item["supported_parameters"] as JArray;
             if (parameters != null)
             {
-                bool reasoning = false;
-                bool tools = false;
+                bool? reasoning = null;
+                bool? tools = null;
                 foreach (var parameter in parameters)
                 {
                     var name = parameter != null ? parameter.ToString().ToLowerInvariant() : "";
                     if (name.IndexOf("reasoning", StringComparison.Ordinal) >= 0) reasoning = true;
                     if (name.IndexOf("tool", StringComparison.Ordinal) >= 0) tools = true;
                 }
-                metadata.Reasoning = reasoning;
-                metadata.Tools = tools;
+                // supported_parameters 是"支持哪些参数"的正向清单，不是否定清单。
+                // 清单没写 tool/reasoning 只说明未知，不能据此把内置表已知能力改成 false。
+                if (reasoning.HasValue) metadata.Reasoning = reasoning;
+                if (tools.HasValue) metadata.Tools = tools;
+                if (reasoning.HasValue) metadata.ReasoningSource = "服务端 supported_parameters";
+                if (tools.HasValue) metadata.ToolsSource = "服务端 supported_parameters";
                 metadata.SupportedParameters = Strings(parameters);
                 fromServer = true;
-                origin.Add("能力");
+                origin.Add("参数清单");
             }
             var capabilities = item["capabilities"] as JObject;
             var explicitVision = FirstBool(item, "supports_vision", "vision") ?? FirstBool(capabilities, "vision", "image_input");
             var explicitTools = FirstBool(item, "supports_tools", "supports_function_calling", "tool_calling") ?? FirstBool(capabilities, "tools", "function_calling", "tool_calling");
             var explicitReasoning = FirstBool(item, "supports_reasoning", "reasoning") ?? FirstBool(capabilities, "reasoning", "thinking");
-            if (explicitVision.HasValue) metadata.Vision = explicitVision;
-            if (explicitTools.HasValue) metadata.Tools = explicitTools;
-            if (explicitReasoning.HasValue) metadata.Reasoning = explicitReasoning;
+            if (explicitVision.HasValue) { metadata.Vision = explicitVision; metadata.VisionSource = "服务端显式能力"; }
+            if (explicitTools.HasValue) { metadata.Tools = explicitTools; metadata.ToolsSource = "服务端显式能力"; }
+            if (explicitReasoning.HasValue) { metadata.Reasoning = explicitReasoning; metadata.ReasoningSource = "服务端显式能力"; }
             if (explicitVision.HasValue || explicitTools.HasValue || explicitReasoning.HasValue) { fromServer = true; origin.Add("显式能力"); }
             var architecture = item["architecture"] as JObject;
             metadata.InputModalities = Strings(item["input_modalities"] as JArray ?? architecture?["input_modalities"] as JArray);

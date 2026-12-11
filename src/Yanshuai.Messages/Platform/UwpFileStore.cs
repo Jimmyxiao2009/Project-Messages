@@ -111,6 +111,40 @@ namespace Yanshuai.Messages.Platform
             await FileIO.WriteTextAsync(file, content ?? "").AsTask().ConfigureAwait(false);
         }
 
+        public async Task AppendTextAsync(string relativePath, string content)
+        {
+            string dir, name;
+            WorkspaceLayout.Split(relativePath, out dir, out name);
+
+            var folder = await NavigateAsync(_root, dir, true).ConfigureAwait(false);
+            var file = await folder.CreateFileAsync(name, CreationCollisionOption.OpenIfExists)
+                .AsTask().ConfigureAwait(false);
+            using (var stream = await file.OpenAsync(FileAccessMode.ReadWrite).AsTask().ConfigureAwait(false))
+            {
+                stream.Seek(stream.Size);
+                using (var writer = new DataWriter(stream))
+                {
+                    writer.WriteString(content ?? "");
+                    await writer.StoreAsync().AsTask().ConfigureAwait(false);
+                    await writer.FlushAsync().AsTask().ConfigureAwait(false);
+                }
+            }
+        }
+
+        public async Task<long> GetLengthAsync(string relativePath)
+        {
+            var file = await FindFileAsync(relativePath, false).ConfigureAwait(false);
+            var properties = await file.GetBasicPropertiesAsync().AsTask().ConfigureAwait(false);
+            return (long)properties.Size;
+        }
+
+        public async Task<DateTimeOffset> GetLastModifiedAsync(string relativePath)
+        {
+            var file = await FindFileAsync(relativePath, false).ConfigureAwait(false);
+            var properties = await file.GetBasicPropertiesAsync().AsTask().ConfigureAwait(false);
+            return properties.DateModified;
+        }
+
         public async Task<byte[]> ReadBytesAsync(string relativePath)
         {
             var file = await FindFileAsync(relativePath, false).ConfigureAwait(false);

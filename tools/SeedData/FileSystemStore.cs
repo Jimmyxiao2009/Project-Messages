@@ -46,6 +46,28 @@ namespace Yanshuai.Messages.Tools
             return Task.CompletedTask;
         }
 
+        public Task AppendTextAsync(string relativePath, string content)
+        {
+            var path = Resolve(relativePath);
+            Directory.CreateDirectory(Path.GetDirectoryName(path));
+            File.AppendAllText(path, content ?? "", new UTF8Encoding(false));
+            return Task.CompletedTask;
+        }
+
+        public Task<long> GetLengthAsync(string relativePath)
+        {
+            var path = Resolve(relativePath);
+            if (!File.Exists(path)) throw new FileNotFoundException(relativePath);
+            return Task.FromResult(new FileInfo(path).Length);
+        }
+
+        public Task<DateTimeOffset> GetLastModifiedAsync(string relativePath)
+        {
+            var path = Resolve(relativePath);
+            if (!File.Exists(path)) throw new FileNotFoundException(relativePath);
+            return Task.FromResult(File.GetLastWriteTimeUtc(path));
+        }
+
         public Task<byte[]> ReadBytesAsync(string relativePath)
         {
             var path = Resolve(relativePath);

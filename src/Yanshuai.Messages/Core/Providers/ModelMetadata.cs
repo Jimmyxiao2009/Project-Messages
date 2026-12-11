@@ -15,6 +15,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using Newtonsoft.Json;
 
 namespace Yanshuai.Messages.Core
 {
@@ -51,6 +52,13 @@ namespace Yanshuai.Messages.Core
         /// <summary>命中的模式或服务端字段，用于在界面上说明"这个数是从哪来的"。</summary>
         public string Origin { get; set; } = "";
 
+        [JsonIgnore] public string ContextWindowSource { get; set; } = "";
+        [JsonIgnore] public string MaxOutputTokensSource { get; set; } = "";
+        [JsonIgnore] public string VisionSource { get; set; } = "";
+        [JsonIgnore] public string ReasoningSource { get; set; } = "";
+        [JsonIgnore] public string ToolsSource { get; set; } = "";
+        [JsonIgnore] public string PriceTierSource { get; set; } = "";
+
         public bool IsFullyUnknown
         {
             get { return ContextWindow == 0 && MaxOutputTokens == 0 && Vision == null && Reasoning == null && Tools == null; }
@@ -59,7 +67,27 @@ namespace Yanshuai.Messages.Core
         /// <summary>是否有任何一项是猜的（界面据此提示"部分能力未知"）。</summary>
         public bool IsPartial
         {
-            get { return ContextWindow == 0 || Vision == null; }
+            get { return ContextWindow == 0 || Vision == null || Reasoning == null || Tools == null; }
+        }
+
+        public string SourceSummary
+        {
+            get
+            {
+                var parts = new List<string>();
+                if (ContextWindow > 0) parts.Add("窗口=" + (string.IsNullOrEmpty(ContextWindowSource) ? SourceLabel(Source) : ContextWindowSource));
+                if (MaxOutputTokens > 0) parts.Add("输出=" + (string.IsNullOrEmpty(MaxOutputTokensSource) ? SourceLabel(Source) : MaxOutputTokensSource));
+                if (Vision.HasValue) parts.Add("图片=" + (string.IsNullOrEmpty(VisionSource) ? SourceLabel(Source) : VisionSource));
+                if (Reasoning.HasValue) parts.Add("推理=" + (string.IsNullOrEmpty(ReasoningSource) ? SourceLabel(Source) : ReasoningSource));
+                if (Tools.HasValue) parts.Add("工具=" + (string.IsNullOrEmpty(ToolsSource) ? SourceLabel(Source) : ToolsSource));
+                if (PriceTier > 0) parts.Add("价格=" + (string.IsNullOrEmpty(PriceTierSource) ? SourceLabel(Source) : PriceTierSource));
+                return string.Join(" · ", parts.ToArray());
+            }
+        }
+
+        private static string SourceLabel(MetadataSource source)
+        {
+            return source == MetadataSource.Server ? "服务端" : source == MetadataSource.Manual ? "手动" : source == MetadataSource.BuiltIn ? "内置推断" : "未知";
         }
 
         public string WindowLabel
@@ -103,7 +131,13 @@ namespace Yanshuai.Messages.Core
                 Tools = Tools,
                 PriceTier = PriceTier,
                 Source = Source,
-                Origin = Origin
+                Origin = Origin,
+                ContextWindowSource = ContextWindowSource,
+                MaxOutputTokensSource = MaxOutputTokensSource,
+                VisionSource = VisionSource,
+                ReasoningSource = ReasoningSource,
+                ToolsSource = ToolsSource,
+                PriceTierSource = PriceTierSource
             };
         }
 
@@ -115,15 +149,39 @@ namespace Yanshuai.Messages.Core
         {
             if (other == null) return;
 
-            if (other.ContextWindow > 0) ContextWindow = other.ContextWindow;
-            if (other.MaxOutputTokens > 0) MaxOutputTokens = other.MaxOutputTokens;
+            if (other.ContextWindow > 0)
+            {
+                ContextWindow = other.ContextWindow;
+                ContextWindowSource = other.ContextWindowSource;
+            }
+            if (other.MaxOutputTokens > 0)
+            {
+                MaxOutputTokens = other.MaxOutputTokens;
+                MaxOutputTokensSource = other.MaxOutputTokensSource;
+            }
             if (other.InputModalities != null && other.InputModalities.Count > 0) InputModalities = new List<string>(other.InputModalities);
             if (other.OutputModalities != null && other.OutputModalities.Count > 0) OutputModalities = new List<string>(other.OutputModalities);
             if (other.SupportedParameters != null && other.SupportedParameters.Count > 0) SupportedParameters = new List<string>(other.SupportedParameters);
-            if (other.Vision.HasValue) Vision = other.Vision;
-            if (other.Reasoning.HasValue) Reasoning = other.Reasoning;
-            if (other.Tools.HasValue) Tools = other.Tools;
-            if (other.PriceTier > 0) PriceTier = other.PriceTier;
+            if (other.Vision.HasValue)
+            {
+                Vision = other.Vision;
+                VisionSource = other.VisionSource;
+            }
+            if (other.Reasoning.HasValue)
+            {
+                Reasoning = other.Reasoning;
+                ReasoningSource = other.ReasoningSource;
+            }
+            if (other.Tools.HasValue)
+            {
+                Tools = other.Tools;
+                ToolsSource = other.ToolsSource;
+            }
+            if (other.PriceTier > 0)
+            {
+                PriceTier = other.PriceTier;
+                PriceTierSource = other.PriceTierSource;
+            }
 
             if (!string.IsNullOrEmpty(other.DisplayName)) DisplayName = other.DisplayName;
             if (!string.IsNullOrEmpty(other.Origin)) Origin = other.Origin;
@@ -399,9 +457,11 @@ namespace Yanshuai.Messages.Core
             var entries = EnsureLoaded();
 
             Entry best = null;
+            Entry exact = null;
             foreach (var entry in entries)
             {
                 if (name.IndexOf(entry.Pattern, StringComparison.Ordinal) < 0) continue;
+                if (string.Equals(entry.Pattern, name, StringComparison.Ordinal)) exact = entry;
 
                 // 排除词：命中任意一个就跳过这条
                 bool excluded = false;
@@ -415,12 +475,14 @@ namespace Yanshuai.Messages.Core
                 }
                 if (excluded) continue;
 
-                if (best == null || entry.Score > best.Score)
+                if (best == null || entry.Score > best.Score || entry.Score == best.Score &&
+                    string.Equals(entry.Pattern, name, StringComparison.Ordinal))
                 {
                     best = entry;
                 }
             }
 
+            if (exact != null) best = exact;
             if (best == null) return null;
 
             return new ModelMetadata
@@ -433,7 +495,12 @@ namespace Yanshuai.Messages.Core
                 Tools = best.Tools,
                 PriceTier = best.PriceTier,
                 Source = MetadataSource.BuiltIn,
-                Origin = "内置表：" + best.Pattern
+                Origin = "内置表：" + best.Pattern,
+                ContextWindowSource = best.Window > 0 ? "内置表：" + best.Pattern : "",
+                VisionSource = best.Vision.HasValue ? "内置表：" + best.Pattern : "",
+                ReasoningSource = best.Reasoning.HasValue ? "内置表：" + best.Pattern : "",
+                ToolsSource = best.Tools.HasValue ? "内置表：" + best.Pattern : "",
+                PriceTierSource = best.PriceTier > 0 ? "内置表：" + best.Pattern : ""
             };
         }
 
