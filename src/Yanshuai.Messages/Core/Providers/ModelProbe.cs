@@ -10,6 +10,10 @@ namespace Yanshuai.Messages.Core
         public bool Ok { get; set; }
         public string Message { get; set; } = "";
         public string ErrorCode { get; set; } = "";
+        public string RequestId { get; set; } = "";
+        public int InputTokens { get; set; }
+        public int OutputTokens { get; set; }
+        public bool Estimated { get; set; }
         public string Model { get; set; } = "";
         public string Provider { get; set; } = "";
         public string Host { get; set; } = "";
@@ -24,7 +28,10 @@ namespace Yanshuai.Messages.Core
         public static async Task<ModelProbeResult> StructuredOutputAsync(
             IHttpTransport http, ApiProfile api, string apiKey, string model, ILogger log, CancellationToken ct)
         {
-            var result = new ModelProbeResult();
+            var result = new ModelProbeResult
+            {
+                RequestId = "probe-" + Guid.NewGuid().ToString("N")
+            };
             if (http == null || api == null)
             {
                 result.Ok = false;
@@ -46,11 +53,15 @@ namespace Yanshuai.Messages.Core
                     "Return JSON matching the requested schema. Set ok to true.");
                 request.MaxTokens = 64;
                 request.Stream = false;
+                request.RequestId = result.RequestId;
                 request.ResponseSchemaJson = StructuredOutput.ProbeSchemaJson;
                 var response = await provider.CompleteAsync(request, ct).ConfigureAwait(false);
                 result.DurationMs = response.DurationMs;
                 result.FirstTokenMs = response.FirstTokenMs;
                 result.HttpRequests = response.HttpRequests;
+                result.InputTokens = response.Usage != null ? response.Usage.InputTokens : 0;
+                result.OutputTokens = response.Usage != null ? response.Usage.OutputTokens : 0;
+                result.Estimated = response.Usage != null && response.Usage.Estimated;
                 if (!response.Ok)
                 {
                     result.Ok = false;

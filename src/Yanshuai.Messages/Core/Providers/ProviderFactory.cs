@@ -496,27 +496,61 @@ namespace Yanshuai.Messages.Core
         public static async Task<string> TestConnectionAsync(
             IHttpTransport http, ApiProfile api, string apiKey, string model, ILogger log, CancellationToken ct)
         {
-            if (http == null || api == null) return "缺少配置。";
+            var result = await TestConnectionDetailedAsync(http, api, apiKey, model, log, ct).ConfigureAwait(false);
+            return string.IsNullOrEmpty(result.Message) ? (result.Ok ? "连接正常，模型有响应。" : "连接失败。") : result.Message;
+        }
+
+        /// <summary>连接测试的请求级诊断结果；不包含提示词、响应正文或密钥。</summary>
+        public static async Task<ModelRequestRecord> TestConnectionDetailedAsync(
+            IHttpTransport http, ApiProfile api, string apiKey, string model, ILogger log, CancellationToken ct)
+        {
+            var record = new ModelRequestRecord
+            {
+                RequestId = "connection-" + Guid.NewGuid().ToString("N"),
+                Purpose = "connection_test"
+            };
+            if (http == null || api == null)
+            {
+                record.Ok = false;
+                record.ErrorCode = "config";
+                record.Message = "缺少配置。";
+                return record;
+            }
 
             var probeApi = api.Clone();
             if (!string.IsNullOrEmpty(model)) probeApi.Model = model;
+            record.Model = probeApi.Model;
+            record.Provider = probeApi.Provider;
+            Uri host;
+            if (Uri.TryCreate(probeApi.EffectiveUrl, UriKind.Absolute, out host)) record.Host = host.Host;
             var provider = ProviderFactory.Create(probeApi, http, log);
             var request = ModelSelection.CreateRequest(probeApi, apiKey ?? "", "回复 ok 即可。");
+            request.RequestId = record.RequestId;
             request.MaxTokens = (byte)Math.Min(16, Math.Max(1, request.MaxTokens ?? 16));
 
             try
             {
                 var result = await provider.CompleteAsync(request, ct).ConfigureAwait(false);
-                if (result.Ok) return "连接正常，模型有响应。";
-                return result.ErrorMessage;
+                record.Ok = result.Ok;
+                record.DurationMs = result.DurationMs;
+                record.FirstTokenMs = result.FirstTokenMs;
+                record.HttpRequests = result.HttpRequests;
+                record.InputTokens = result.Usage != null ? result.Usage.InputTokens : 0;
+                record.OutputTokens = result.Usage != null ? result.Usage.OutputTokens : 0;
+                record.CachedTokens = result.Usage != null ? result.Usage.CachedTokens : 0;
+                record.Estimated = result.Usage != null && result.Usage.Estimated;
+                record.ErrorCode = result.Ok ? "" : (string.IsNullOrEmpty(result.ErrorCode) ? "connection_failed" : result.ErrorCode);
+                record.Message = result.Ok ? "连接正常，模型有响应。" : result.ErrorMessage;
+                return record;
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex)
             {
-                throw;
-            }
-            catch (Exception)
-            {
-                return "连接失败，请检查网络与接口地址。";
+                record.Ok = false;
+                record.ErrorCode = "connection_exception";
+                record.Message = "连接失败，请检查网络与接口地址。";
+                if (log != null) log.Log(LogLevel.Warning, "connection-test", "failed: " + ex.GetType().Name);
+                return record;
             }
         }
 

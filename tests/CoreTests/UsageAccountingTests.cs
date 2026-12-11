@@ -213,6 +213,46 @@ namespace Yanshuai.Messages.Tests
                 Check.EqualInt(100, (int)stats.TotalBytes, "真实字节长度");
             });
 
+            Runner.Add("用量计量", "非会话模型请求日志持久化且不保存正文密钥", delegate
+            {
+                var store = new InMemoryFileStore();
+                var log = new ModelRequestLog(store, NullLogger.Instance);
+                log.AppendAsync(new ModelRequestRecord
+                {
+                    RequestId = "connection-test",
+                    Purpose = "connection_test",
+                    Ok = true,
+                    Model = "gpt-4o-mini",
+                    Provider = "openai",
+                    Host = "example.test",
+                    DurationMs = 12,
+                    HttpRequests = 1,
+                    InputTokens = 7,
+                    OutputTokens = 3
+                }, CancellationToken.None).GetAwaiter().GetResult();
+                var records = log.ReadRecentAsync(10, CancellationToken.None).GetAwaiter().GetResult();
+                Check.EqualInt(1, records.Count, "读取一条记录");
+                Check.Equal("connection-test", records[0].RequestId, "稳定请求 ID");
+                Check.Contains(ModelRequestLog.Format(records), "connection_test", "用途展示");
+                Check.Contains(ModelRequestLog.Format(records), "tokens 7/3", "token 展示");
+                var raw = store.Peek(ModelRequestLog.FilePath);
+                Check.False(raw.Contains("private query"), "不保存查询正文");
+                Check.False(raw.Contains("secret"), "不保存密钥");
+            });
+
+            Runner.Add("用量计量", "连接测试返回请求级计量结果", delegate
+            {
+                var http = new FakeHttpTransport { NextBody = "{\"choices\":[{\"message\":{\"content\":\"ok\"}}],\"usage\":{\"prompt_tokens\":7,\"completion_tokens\":3}}" };
+                var api = new ApiProfile { Model = "gpt-4o-mini", Provider = "openai", RequiresApiKey = false };
+                var result = ModelCatalog.TestConnectionDetailedAsync(http, api, "", "gpt-4o-mini", NullLogger.Instance, CancellationToken.None).GetAwaiter().GetResult();
+                Check.True(result.Ok, "连接成功");
+                Check.True(result.RequestId.StartsWith("connection-", StringComparison.Ordinal), "稳定请求 ID");
+                Check.Equal("connection_test", result.Purpose, "用途明确");
+                Check.EqualInt(7, result.InputTokens, "输入 token");
+                Check.EqualInt(3, result.OutputTokens, "输出 token");
+                Check.EqualInt(1, result.HttpRequests, "HTTP 次数");
+            });
+
             Runner.Add("用量计量", "Gemini 目录保留输出上限与逐字段来源", delegate
             {
                 var models = GeminiChatProvider.ParseModelList("{\"models\":[{\"name\":\"models/gemini-2.5-flash\",\"inputTokenLimit\":1048576,\"outputTokenLimit\":65536,\"inputModalities\":[\"text\",\"image\"]}]}");

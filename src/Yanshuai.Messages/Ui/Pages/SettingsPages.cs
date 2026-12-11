@@ -292,7 +292,8 @@ namespace Yanshuai.Messages.Ui.Pages
         protected override async Task BuildAsync()
         {
             bool usage = Context.Section == "usage"; bool crash = Context.Section == "crash";
-            Title(usage ? "会话用量" : crash ? "崩溃日志" : "诊断日志", "关于与诊断");
+            bool modelRequests = Context.Section == "model-requests";
+            Title(usage ? "会话用量" : crash ? "崩溃日志" : modelRequests ? "模型请求记录" : "诊断日志", "关于与诊断");
             string text;
             if (usage) {
                 if (Context.Conversation == null) throw new InvalidOperationException("请先打开会话。");
@@ -301,6 +302,9 @@ namespace Yanshuai.Messages.Ui.Pages
             } else if (crash) {
                 var file = await Windows.Storage.ApplicationData.Current.LocalFolder.TryGetItemAsync("crash.log") as Windows.Storage.StorageFile;
                 text = file == null ? "没有崩溃日志。" : await Windows.Storage.FileIO.ReadTextAsync(file);
+            } else if (modelRequests) {
+                var records = await S.ModelRequests.ReadRecentAsync(100, Lifetime.Token);
+                text = ModelRequestLog.Format(records);
             } else text = await S.Log.ReadTailAsync(400);
             var box = Field("日志", text, true); box.IsReadOnly = true;
             Text("用量与诊断只记录元数据；导出前可查看内容。", true);
@@ -309,6 +313,7 @@ namespace Yanshuai.Messages.Ui.Pages
                 Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(data); Status.Text = "已复制。"; return Task.CompletedTask;
             });
             Link<DiagnosticsPage>("崩溃日志", "查看启动与异常记录", "crash");
+            Link<DiagnosticsPage>("模型请求记录", "连接测试与能力探测", "model-requests");
             Link<SettingsPage>("重建会话索引", "索引维护", "workspace");
         }
     }
