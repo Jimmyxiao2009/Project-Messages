@@ -583,6 +583,30 @@ namespace Yanshuai.Messages.Tests
                 }
             });
 
+            Runner.Add("端到端", "发送期间索引标记运行中且结束后清理", delegate
+            {
+                using (var server = new FakeModelServer())
+                {
+                    server.Enqueue(new FakeTurn { Content = "收到" });
+                    var env = BuildEnv(server, false, "openai", false);
+                    var started = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                    var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                    var http = new GatedTransport(started, release);
+                    env.Chat = new ChatService(env.Workspace, env.Store, NullLogger.Instance, SystemClock.Instance,
+                        http, null, null, env.Interaction, ToolRegistry.CreateDefault());
+                    env.Chat.OpenProfileAsync(env.Profile).GetAwaiter().GetResult();
+                    env.Chat.OpenConversationAsync(env.Conversation).GetAwaiter().GetResult();
+                    var sending = env.Chat.SendAsync("你好", null, new AgentObserver(), CancellationToken.None);
+                    Check.True(started.Task.Wait(5000), "请求已开始");
+                    var entries = env.Workspace.ListConversationsAsync("test", false).GetAwaiter().GetResult();
+                    Check.True(entries[0].Running, "发送期间索引标记运行中");
+                    release.TrySetResult(true);
+                    sending.GetAwaiter().GetResult();
+                    entries = env.Workspace.ListConversationsAsync("test", false).GetAwaiter().GetResult();
+                    Check.False(entries[0].Running, "发送结束清理运行标记");
+                }
+            });
+
             Runner.Add("端到端", "会话标题用首句，且索引随之更新", delegate
             {
                 using (var server = new FakeModelServer())
@@ -599,6 +623,27 @@ namespace Yanshuai.Messages.Tests
                     Check.Contains(entries[0].Preview, "收到", "预览取最后输出");
                 }
             });
+        }
+
+        private sealed class GatedTransport : IHttpTransport
+        {
+            private readonly TaskCompletionSource<bool> _started;
+            private readonly TaskCompletionSource<bool> _release;
+            public GatedTransport(TaskCompletionSource<bool> started, TaskCompletionSource<bool> release)
+            {
+                _started = started;
+                _release = release;
+            }
+            public async Task<HttpResponseSpec> SendAsync(HttpRequestSpec request, CancellationToken ct)
+            {
+                _started.TrySetResult(true);
+                await _release.Task.ConfigureAwait(false);
+                return new HttpResponseSpec { StatusCode = 200, Body = "{\"choices\":[{\"message\":{\"content\":\"ok\"}}]}" };
+            }
+            public Task StreamLinesAsync(HttpRequestSpec request, Func<string, bool> onLine, CancellationToken ct)
+            {
+                throw new NotSupportedException();
+            }
         }
 
         // ═════════════ 环境搭建 ═════════════

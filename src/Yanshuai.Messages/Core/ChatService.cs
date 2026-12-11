@@ -354,6 +354,7 @@ namespace Yanshuai.Messages.Core
             };
 
             State = RunState.Thinking;
+            await _workspace.MarkConversationStateAsync(Profile.Slug, Conversation.Id, NeedsAttention, true, false).ConfigureAwait(false);
             result = await _runner.RunAsync(request, ct).ConfigureAwait(false);
             State = result.Outcome == AgentOutcome.Cancelled || result.Outcome == AgentOutcome.LimitReached ? RunState.Stopped
                   : result.Outcome == AgentOutcome.Failed ? RunState.Failed
