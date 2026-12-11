@@ -741,6 +741,24 @@ namespace Yanshuai.Messages.Tests
                 Check.Equal("我是助手", Placeholders.Resolve("我是{char}", values), "单花括号");
             });
 
+            Runner.Add("提示词", "会话提示词覆盖仅在档案允许时生效且不改原档案", delegate
+            {
+                var profile = new Profile();
+                profile.Persona.SystemPrompt = "档案提示词";
+                profile.Persona.Description = "档案描述";
+                profile.Prompts.AllowConversationOverride = false;
+                var conversation = new Conversation { SystemPromptOverride = "会话提示词" };
+                var denied = PromptAssembler.Build(new PromptContext { Profile = profile, Conversation = conversation });
+                Check.Contains(denied.SystemPrompt, "档案提示词", "未允许时不覆盖");
+                Check.False(denied.SystemPrompt.Contains("会话提示词"), "未允许时不注入覆盖");
+                profile.Prompts.AllowConversationOverride = true;
+                var allowed = PromptAssembler.Build(new PromptContext { Profile = profile, Conversation = conversation });
+                Check.Contains(allowed.SystemPrompt, "会话提示词", "允许后覆盖生效");
+                Check.False(allowed.SystemPrompt.Contains("档案描述"), "不重复拼装旧人设字段");
+                Check.Equal("档案提示词", profile.Persona.SystemPrompt, "原档案不被修改");
+                Check.Equal("档案描述", profile.Persona.Description, "原描述不被清空");
+            });
+
             Runner.Add("提示词", "系统提示词为空时按人设字段拼装", delegate
             {
                 var ctx = new PromptContext { Profile = new Profile() };

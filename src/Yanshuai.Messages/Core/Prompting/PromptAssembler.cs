@@ -95,6 +95,17 @@ namespace Yanshuai.Messages.Core
 
             var profile = ctx.Profile;
             profile.Repair();
+            if (ctx.Conversation != null && !string.IsNullOrEmpty(ctx.Conversation.SystemPromptOverride)
+                && profile.Prompts != null && profile.Prompts.AllowConversationOverride)
+            {
+                profile = JsonBridge.Clone(profile);
+                profile.Persona.SystemPrompt = ctx.Conversation.SystemPromptOverride;
+                profile.Persona.Description = "";
+                profile.Persona.Personality = "";
+                profile.Persona.Scenario = "";
+                profile.Persona.ExampleDialogue = "";
+                profile.Persona.PostHistoryInstructions = "";
+            }
 
             var values = Placeholders.BuildValues(
                 profile.Persona.Name,

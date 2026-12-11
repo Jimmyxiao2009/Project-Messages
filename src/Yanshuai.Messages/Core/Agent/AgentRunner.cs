@@ -160,6 +160,19 @@ namespace Yanshuai.Messages.Core
                     ? await RunToolLoopAsync(request, ct).ConfigureAwait(false)
                     : await RunStreamingAsync(request, ct).ConfigureAwait(false);
                 AddUsage(outcome.Usage, outcome.TokenEstimate);
+                if (outcome.TokenEstimate != null && outcome.TokenEstimate.Estimated)
+                {
+                    if (outcome.UsageRecords.Exists(x => !x.Estimated && x.Purpose == "chat"))
+                    {
+                        outcome.TokenEstimate = null;
+                    }
+                    else
+                    {
+                        outcome.Usage.Estimated = true;
+                        if (!outcome.UsageRecords.Exists(x => x.Estimated && x.Purpose == "chat"))
+                            outcome.UsageRecords.Add(outcome.TokenEstimate.Clone());
+                    }
+                }
                 foreach (var record in request.SearchRecords)
                     if (!outcome.SearchRecords.Contains(record)) outcome.SearchRecords.Add(record);
                 return outcome;
@@ -183,6 +196,10 @@ namespace Yanshuai.Messages.Core
             observer.StateChanged?.Invoke(RunState.Thinking, "正在生成");
 
             var assembled = PromptAssembler.Build(request.PromptContext);
+            int promptTokens = TokenEstimator.Estimate(assembled.SystemPrompt);
+            foreach (var turn in assembled.Turns)
+                promptTokens += TokenEstimator.EstimateMessage(turn.Content, turn.Reasoning);
+            result.TokenEstimate = new UsageInfo { InputTokens = promptTokens, Estimated = true };
             bool stream = request.Profile.Generation.StreamOutput;
             var chat = BuildChatRequest(request, assembled, null, stream);
             chat.RequestId = NewRequestId("chat");
@@ -221,6 +238,13 @@ namespace Yanshuai.Messages.Core
             {
                 return AppendFailure(request, result, response.ErrorCode, response.ErrorMessage);
             }
+
+            result.TokenEstimate = new UsageInfo
+            {
+                InputTokens = promptTokens,
+                OutputTokens = TokenEstimator.Estimate(response.Content) + TokenEstimator.Estimate(response.Reasoning),
+                Estimated = true
+            };
 
             var final = new Message
             {
@@ -266,7 +290,18 @@ namespace Yanshuai.Messages.Core
                 observer.StateChanged?.Invoke(RunState.Thinking,
                     "第 " + turn.ToString(CultureInfo.InvariantCulture) + " 轮");
 
+                if (request.MaxTotalTokens > 0 && result.Usage.Total >= request.MaxTotalTokens)
+                    return AppendLimit(request, result, "本轮已达累计用量上限。可以继续发送消息。", "");
+
                 var assembled = PromptAssembler.Build(request.PromptContext);
+                int promptTokens = TokenEstimator.Estimate(assembled.SystemPrompt);
+                foreach (var promptTurn in assembled.Turns)
+                    promptTokens += TokenEstimator.EstimateMessage(promptTurn.Content, promptTurn.Reasoning);
+                result.TokenEstimate = new UsageInfo
+                {
+                    InputTokens = promptTokens,
+                    Estimated = true
+                };
 
                 // 工具轮也必须能流式。模型完全可以在"带着工具"的情况下直接回答，
                 // 那时用户依然该看到打字机效果；tool_calls 增量由 provider 的
@@ -316,6 +351,13 @@ namespace Yanshuai.Messages.Core
                     return AppendFailure(request, result, response.ErrorCode, response.ErrorMessage);
                 }
 
+                result.TokenEstimate = new UsageInfo
+                {
+                    InputTokens = promptTokens,
+                    OutputTokens = TokenEstimator.Estimate(response.Content) + TokenEstimator.Estimate(response.Reasoning),
+                    Estimated = true
+                };
+
                 // 没有工具调用 → 这一轮的话就是最终回答
                 if (!response.HasToolCalls)
                 {
@@ -346,6 +388,9 @@ namespace Yanshuai.Messages.Core
                     response.ToolCalls = response.ToolCalls.GetRange(0, Limits.MaxToolCallsPerTurn);
                     observer.Notice?.Invoke("本轮工具调用过多，仅执行前 " + Limits.MaxToolCallsPerTurn.ToString(CultureInfo.InvariantCulture) + " 个。");
                 }
+
+                if (request.MaxTotalTokens > 0 && result.Usage.Total >= request.MaxTotalTokens)
+                    return AppendLimit(request, result, "本轮已达累计用量上限。可以继续发送消息。", "");
 
                 // 落一条"过程"助手消息（含 tool_calls），时间线会把它变成过程轨道
                 var assistantMessage = new Message
@@ -766,6 +811,8 @@ namespace Yanshuai.Messages.Core
             var record = usage.Clone();
             record.RequestId = requestId;
             record.Purpose = "chat";
+            record.Model = request.Api != null ? request.Api.Model : "";
+            record.Provider = request.Api != null ? request.Api.Provider : "";
             result.UsageRecords.Add(record);
             request.UsageRecords.Add(record);
             request.UsageReporter?.Invoke(record);

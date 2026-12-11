@@ -10,7 +10,7 @@ GitHub Actions 工作流 .github/workflows/arm-build.yml 在 Tag 推送时运行
 构建与验证
 本地 .NET 10 用于 Core 测试。
 dotnet run --project tests/CoreTests/CoreTests.csproj -c Release
-在 fix/quality-audit-20261211 上复测为 474/474 通过；发布工作流会在每次 Tag 构建前重新运行全部 Core 回归测试。
+在 fix/quality-audit-20261211 上复测为 475/475 通过；发布工作流会在每次 Tag 构建前重新运行全部 Core 回归测试。
 注意：本机若存在环境变量 Version=V3.6.0.0（或 Ice-Version），MSBuild 会把它当项目版本，NuGet 报 MSB4181，真实原因是 obj/project.assets.json 里的 NU1105；运行前在当前进程执行 Remove-Item Env:Version,Env:Ice-Version 即可，不要改系统环境。
 
 UWP 用 .github/workflows/arm-build.yml 在 GitHub Actions 的 windows-2022 上构建。工作流从固定发布取得 PythonTerminal_0.1.0.1_ARM.appx，校验 SHA-256，提取 python-uwp.dll、z.dll 和完整 Lib 目录，再通过 /p:PyUwpRuntimeDir=<目录> 交给 ARM Release 构建。言枢使用自己的清单和签名配置。
@@ -37,6 +37,7 @@ AlterGate 固定发布 https://github.com/MoonlightLabCN/Project-AlterGate/relea
    https://github.com/MoonlightLabCN/Project-AlterGate
 
 其他已确认的功能缺口
+- 2026-12-11 上下文装配收尾（待提交）：会话提示词覆盖此前只保存不生效，现仅在档案允许时覆盖并清空旧人设字段，原档案不变；Agent 按最终装配请求估算输入，服务端 usage 存在时不重复累计，工具/流式路径一致。Core 475/475，ARM Release/.NET Native 构建与 APPX 身份/Python 载荷校验通过。工具 Schema/多模态真实 token 与真机性能未测。
 - 2026-12-11 请求级性能计量（提交 `22436ba`）：四 Provider 与翻译返回请求耗时/首字延迟/HTTP 次数，AgentRunner、ChatService 和 TokenTechLog 贯通；副手与子代理日志保留实际模型/Provider/Host，不再写父模型或空白；摘要新增 partial 与平均首字。新增 Provider 耗时/副手日志回归，Core 474/474，ARM Release/.NET Native 构建与 APPX 身份/Python 载荷校验通过。真实 Provider 语义与账单未验。
 - 2026-12-11 Feature Completion P0 已修（提交 `099a002`）：PyUwp PE 预检按宿主架构与 ARMNT ABI 精确判断，运行时与 CI/APPX 共用 PythonRuntimePayload 规则；旧 mcp_call 纳入敏感审批并使用稳定 server/tool/参数权限键；后台记忆抽取冻结档案/会话/模型/输入快照，删除、移动、策略变化时放弃写入，MemoryService 同文件三方合并避免并发覆盖；聊天「+」加入照片/文件、工具总开关、联网搜索、Python、MCP、Skills、会话设置入口，档案工具页可真实配置工具与技能。Core 445/445，ARM Release/.NET Native 构建通过，产物 Identity 仍为 com.yanshuai.messages / CN=LockWizard / 1.3.17.3 / arm，包内 ARMNT DLL 2 个与 Lib 2026 个文件通过共享校验。真机与真实服务未验。
 - 2026-12-11 搜索密钥分源（提交 `2f9d1b5`）：SearchSettings 新增 ProviderApiKeys，Workspace 按 search.provider.<源> 存入 SecretStore，旧 search.default 仅作迁移回退；设置页切换源时同步载入该源密钥。搜索专项 11/11，Core 471/471，ARM Release/.NET Native 构建与 APPX 身份/Python 载荷校验通过。真实搜索服务与费用未验。
