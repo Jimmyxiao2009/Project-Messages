@@ -75,7 +75,7 @@ namespace Yanshuai.Messages.Platform
             // v1.2：用量日志、翻译、朗读
             services.TechLog = new TokenTechLog(services.Files, services.Log);
             services.ModelRequests = new ModelRequestLog(services.Files, services.Log);
-            services.GlobalUsage = new GlobalUsageLog(services.Files, services.Log);
+            services.GlobalUsage = new GlobalUsageLog(services.Files, services.Log, delegate { return services.Workspace.ApiProfiles; });
             services.Budget = new UsageBudgetService(services.GlobalUsage, services.Clock);
             services.Translation = new TranslationService(services.Http, services.Log);
             services.Speech = new UwpSpeechSynthesizer(services.Log);

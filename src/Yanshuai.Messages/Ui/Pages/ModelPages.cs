@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
 using Windows.UI.Xaml;
@@ -454,6 +455,17 @@ namespace Yanshuai.Messages.Ui.Pages
             var vision = Choice("图片输入", new[] { "自动", "支持", "不支持" }, m.Vision.HasValue ? m.Vision.Value ? "支持" : "不支持" : "自动");
             var reasoning = Choice("推理", new[] { "自动", "支持", "不支持" }, m.Reasoning.HasValue ? m.Reasoning.Value ? "支持" : "不支持" : "自动");
             var tools = Choice("工具调用", new[] { "自动", "支持", "不支持" }, m.Tools.HasValue ? m.Tools.Value ? "支持" : "不支持" : "自动");
+            var price = m.Price ?? effective.Price ?? new ModelPrice();
+            Section("价格（可选）");
+            Text("留空表示未知，不按免费计算；币种与计价单位会随模型覆盖保存。", true);
+            var currency = Field("币种", price.Currency);
+            var unit = Field("计价单位", string.IsNullOrEmpty(price.Unit) ? "1M tokens" : price.Unit);
+            var inputPrice = Field("输入价格", PriceText(price.Input));
+            var outputPrice = Field("输出价格", PriceText(price.Output));
+            var cachedPrice = Field("缓存读取价格", PriceText(price.CachedInput));
+            var cacheWritePrice = Field("缓存写入价格", PriceText(price.CacheWrite));
+            var reasoningPrice = Field("推理价格", PriceText(price.Reasoning));
+            var requestPrice = Field("每请求价格", PriceText(price.Request));
             Save(async delegate {
                 RequireIdle(); var api = (ApiProfile)service.SelectedItem; var modelId = Required(id);
                 m.ModelId = modelId; m.DisplayName = modelId; m.ContextWindow = Int(window, 0, 2000000); m.MaxOutputTokens = Int(output, 0, 2000000);
@@ -461,6 +473,20 @@ namespace Yanshuai.Messages.Ui.Pages
                 m.Reasoning = reasoning.SelectedIndex == 0 ? (bool?)null : reasoning.SelectedIndex == 1;
                 m.Tools = tools.SelectedIndex == 0 ? (bool?)null : tools.SelectedIndex == 1;
                 m.Source = MetadataSource.Manual; m.Origin = "手动覆盖";
+                var manualPrice = new ModelPrice
+                {
+                    Currency = currency.Text.Trim(),
+                    Unit = unit.Text.Trim(),
+                    Input = ParsePrice(inputPrice.Text),
+                    Output = ParsePrice(outputPrice.Text),
+                    CachedInput = ParsePrice(cachedPrice.Text),
+                    CacheWrite = ParsePrice(cacheWritePrice.Text),
+                    Reasoning = ParsePrice(reasoningPrice.Text),
+                    Request = ParsePrice(requestPrice.Text),
+                    Source = "手动配置",
+                    ObservedAtUtc = DateTime.UtcNow
+                };
+                m.Price = manualPrice.HasAnyValue ? manualPrice : null;
                 m.InputModalities.Clear(); m.OutputModalities.Clear(); m.SupportedParameters.Clear();
                 if (api.ModelOverrides == null) api.ModelOverrides = new Dictionary<string, ModelMetadata>();
                 api.ModelOverrides[modelId] = m;
@@ -477,6 +503,21 @@ namespace Yanshuai.Messages.Ui.Pages
             }, true);
             return Task.CompletedTask;
         }
+        private static string PriceText(double? value)
+        {
+            return value.HasValue ? value.Value.ToString("0.########", CultureInfo.InvariantCulture) : "";
+        }
+
+        private static double? ParsePrice(string text)
+        {
+            text = (text ?? "").Trim();
+            if (text.Length == 0) return null;
+            double value;
+            if (!double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out value) || value < 0 || double.IsNaN(value) || double.IsInfinity(value))
+                throw new ArgumentException("价格必须是非负数字。");
+            return value;
+        }
+
         private static string SourceLabel(MetadataSource source)
         {
             return source == MetadataSource.Server ? "服务端" : source == MetadataSource.Manual ? "手动设置" : source == MetadataSource.BuiltIn ? "内置参考（推断）" : "未知";

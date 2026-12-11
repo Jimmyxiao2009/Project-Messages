@@ -316,6 +316,54 @@ namespace Yanshuai.Messages.Tests
                 Check.False(service.EvaluateAsync(settings, 0, CancellationToken.None).GetAwaiter().GetResult().Enabled, "可关闭预算");
             });
 
+            Runner.Add("用量计量", "模型价格配置参与全局成本估算且未知保持未知", delegate
+            {
+                var store = new InMemoryFileStore();
+                var tech = new TokenTechLog(store, NullLogger.Instance);
+                tech.AppendAsync("p", "c", new TechLogEntry
+                {
+                    At = DateTimeOffset.UtcNow,
+                    Purpose = "chat",
+                    Model = "priced-model",
+                    InputTokens = 1000000,
+                    OutputTokens = 500000,
+                    CachedTokens = 200000,
+                    ModelCalls = 2
+                }, CancellationToken.None).GetAwaiter().GetResult();
+                tech.AppendAsync("p", "c", new TechLogEntry { At = DateTimeOffset.UtcNow, Purpose = "chat", Model = "unknown-model", InputTokens = 10 }, CancellationToken.None).GetAwaiter().GetResult();
+                var api = new ApiProfile
+                {
+                    Model = "priced-model",
+                    ModelOverrides = new Dictionary<string, ModelMetadata>
+                    {
+                        ["priced-model"] = new ModelMetadata
+                        {
+                            Price = new ModelPrice
+                            {
+                                Currency = "USD",
+                                Unit = "1M tokens",
+                                Input = 2,
+                                Output = 8,
+                                CachedInput = 0.5,
+                                Request = 0.01,
+                                Source = "手动配置"
+                            }
+                        }
+                    }
+                };
+                var global = new GlobalUsageLog(store, NullLogger.Instance, delegate { return new ApiProfileFile { Items = new List<ApiProfile> { api } }; });
+                var report = global.QueryAsync(new GlobalUsageFilter(), CancellationToken.None).GetAwaiter().GetResult();
+                Check.EqualInt(2, report.CostByCurrency.Count, "按币种汇总并单列未知币种");
+                var cost = report.CostByCurrency.Find(x => x.Currency == "USD");
+                Check.True(cost != null, "USD 成本存在");
+                Check.True(Math.Abs(cost.Total - 5.72) < 0.0001, "输入输出缓存请求成本合计");
+                Check.EqualInt(1, cost.KnownRecords, "已知价格记录");
+                var unknown = report.CostByCurrency.Find(x => x.Currency == "币种未知");
+                Check.True(unknown != null, "未知币种单列");
+                Check.EqualInt(1, unknown.UnknownRecords, "未知价格不按免费");
+                Check.Contains(GlobalUsageLog.Format(report), "非发票", "成本边界提示");
+            });
+
             Runner.Add("用量计量", "Gemini 目录保留输出上限与逐字段来源", delegate
             {
                 var models = GeminiChatProvider.ParseModelList("{\"models\":[{\"name\":\"models/gemini-2.5-flash\",\"inputTokenLimit\":1048576,\"outputTokenLimit\":65536,\"inputModalities\":[\"text\",\"image\"]}]}");

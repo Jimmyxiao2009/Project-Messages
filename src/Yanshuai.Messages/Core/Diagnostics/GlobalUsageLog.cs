@@ -45,6 +45,15 @@ namespace Yanshuai.Messages.Core
         public long DurationMs { get; set; }
     }
 
+    public sealed class CurrencyUsageCost
+    {
+        public string Currency { get; set; } = "";
+        public double Total { get; set; }
+        public int KnownRecords { get; set; }
+        public int PartialRecords { get; set; }
+        public int UnknownRecords { get; set; }
+    }
+
     public sealed class GlobalUsageReport
     {
         public TechLogSummary Summary { get; set; } = new TechLogSummary();
@@ -53,6 +62,7 @@ namespace Yanshuai.Messages.Core
         public List<GlobalUsageGroup> ByProvider { get; set; } = new List<GlobalUsageGroup>();
         public List<GlobalUsageGroup> ByPurpose { get; set; } = new List<GlobalUsageGroup>();
         public List<GlobalUsageGroup> ByDay { get; set; } = new List<GlobalUsageGroup>();
+        public List<CurrencyUsageCost> CostByCurrency { get; set; } = new List<CurrencyUsageCost>();
         public int ScannedFiles { get; set; }
         public int SkippedFiles { get; set; }
         public bool Truncated { get; set; }
@@ -64,11 +74,13 @@ namespace Yanshuai.Messages.Core
     {
         private readonly IFileStore _store;
         private readonly ILogger _log;
+        private readonly Func<ApiProfileFile> _profiles;
 
-        public GlobalUsageLog(IFileStore store, ILogger log)
+        public GlobalUsageLog(IFileStore store, ILogger log, Func<ApiProfileFile> profiles = null)
         {
             _store = store;
             _log = log ?? NullLogger.Instance;
+            _profiles = profiles;
         }
 
         public async Task<GlobalUsageReport> QueryAsync(GlobalUsageFilter filter, CancellationToken ct)
@@ -76,6 +88,11 @@ namespace Yanshuai.Messages.Core
             filter = filter ?? new GlobalUsageFilter();
             var report = new GlobalUsageReport();
             if (_store == null) return report;
+            var priceMap = new Dictionary<string, ModelPrice>(StringComparer.OrdinalIgnoreCase);
+            var ambiguousPrices = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var apiFile = _profiles != null ? _profiles() : await JsonStore.TryReadAsync<ApiProfileFile>(_store, WorkspaceLayout.SharedApiProfiles, _log).ConfigureAwait(false);
+            BuildPriceMap(apiFile, priceMap, ambiguousPrices);
+            var costs = new Dictionary<string, CurrencyUsageCost>(StringComparer.OrdinalIgnoreCase);
             var files = await _store.ListFilesAsync("", true).ConfigureAwait(false);
             var modelGroups = new Dictionary<string, GlobalUsageGroup>(StringComparer.OrdinalIgnoreCase);
             var providerGroups = new Dictionary<string, GlobalUsageGroup>(StringComparer.OrdinalIgnoreCase);
@@ -112,6 +129,7 @@ namespace Yanshuai.Messages.Core
                     AddGroup(providerGroups, string.IsNullOrWhiteSpace(entry.Provider) ? "unknown" : entry.Provider, entry);
                     AddGroup(purposeGroups, string.IsNullOrEmpty(entry.Purpose) ? "chat" : entry.Purpose, entry);
                     AddGroup(dayGroups, entry.At.UtcDateTime.Date, entry);
+                    AddCost(costs, entry, priceMap, ambiguousPrices);
                     if (filter.MaxRecords <= 0 || report.Records.Count < filter.MaxRecords)
                         report.Records.Add(new GlobalUsageRecord { ProfileSlug = slug, ConversationId = conversationId, Entry = entry });
                     else report.Truncated = true;
@@ -126,6 +144,7 @@ namespace Yanshuai.Messages.Core
             report.ByProvider = providerGroups.Values.OrderByDescending(x => x.TotalTokens).ToList();
             report.ByPurpose = purposeGroups.Values.OrderByDescending(x => x.TotalTokens).ToList();
             report.ByDay = dayGroups.OrderBy(x => x.Key).Select(x => x.Value).ToList();
+            report.CostByCurrency = costs.Values.OrderBy(x => x.Currency).ToList();
             return report;
         }
 
@@ -149,6 +168,50 @@ namespace Yanshuai.Messages.Core
             slug = parts[0];
             conversationId = parts[3].Substring(0, parts[3].Length - 6);
             return slug.Length > 0 && conversationId.Length > 0;
+        }
+
+        private static void BuildPriceMap(ApiProfileFile file, Dictionary<string, ModelPrice> map, HashSet<string> ambiguous)
+        {
+            if (file == null || file.Items == null) return;
+            foreach (var api in file.Items)
+            {
+                if (api == null) continue;
+                var models = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                if (!string.IsNullOrWhiteSpace(api.Model)) models.Add(api.Model);
+                if (api.ManualModels != null) foreach (var model in api.ManualModels) if (!string.IsNullOrWhiteSpace(model)) models.Add(model);
+                if (api.CachedModels != null) foreach (var model in api.CachedModels) if (!string.IsNullOrWhiteSpace(model)) models.Add(model);
+                if (api.ModelMetadataCache != null) foreach (var model in api.ModelMetadataCache.Keys) models.Add(model);
+                if (api.ModelOverrides != null) foreach (var model in api.ModelOverrides.Keys) models.Add(model);
+                foreach (var model in models)
+                {
+                    var price = api.ResolveMetadata(model).Price;
+                    if (price == null || !price.HasAnyValue) continue;
+                    if (map.ContainsKey(model)) { ambiguous.Add(model); continue; }
+                    map[model] = price;
+                }
+            }
+        }
+
+        private static void AddCost(Dictionary<string, CurrencyUsageCost> costs, TechLogEntry entry,
+            Dictionary<string, ModelPrice> prices, HashSet<string> ambiguous)
+        {
+            ModelPrice price;
+            if (string.IsNullOrWhiteSpace(entry.Model) || ambiguous.Contains(entry.Model) || !prices.TryGetValue(entry.Model, out price)) price = null;
+            var estimate = ModelPricing.Estimate(entry, price);
+            string currency = string.IsNullOrWhiteSpace(estimate.Currency) ? "币种未知" : estimate.Currency;
+            CurrencyUsageCost cost;
+            if (!costs.TryGetValue(currency, out cost))
+            {
+                cost = new CurrencyUsageCost { Currency = currency };
+                costs[currency] = cost;
+            }
+            if (!estimate.Known) cost.UnknownRecords++;
+            else
+            {
+                cost.Total += estimate.Total;
+                cost.KnownRecords++;
+                if (estimate.Partial) cost.PartialRecords++;
+            }
         }
 
         private static void AddGroup(Dictionary<string, GlobalUsageGroup> groups, string key, TechLogEntry entry)
@@ -224,6 +287,14 @@ namespace Yanshuai.Messages.Core
             {
                 sb.Append("\n按日趋势：\n");
                 foreach (var g in report.ByDay) sb.Append(g.Key).Append(" · ").Append(g.TotalTokens).Append(" token · ").Append(g.ModelCalls).Append(" 次\n");
+            }
+            if (report.CostByCurrency.Count > 0)
+            {
+                sb.Append("\n估算成本（按当前价格，非发票）：\n");
+                foreach (var c in report.CostByCurrency)
+                    sb.Append(c.Currency).Append(" · ").Append(ModelPricing.Format(c.Total, c.Currency))
+                        .Append(" · 已知 ").Append(c.KnownRecords).Append(" 条，部分 ").Append(c.PartialRecords)
+                        .Append("，未知 ").Append(c.UnknownRecords).Append('\n');
             }
             return sb.ToString().TrimEnd();
         }
