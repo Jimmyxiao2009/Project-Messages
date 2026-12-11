@@ -335,7 +335,7 @@ jobs:
             "",
             "## 验证",
             "",
-            "- Core 回归测试：433/433 通过。",
+            "- Core 回归测试：由本工作流在构建前执行，结果见 Actions 运行日志。",
             "- ARM Release + .NET Native 构建通过。",
             "- ``python-uwp.dll``、``z.dll`` 均为 ARM32 PE Machine ``0x01C4``。",
             "- Python ``Lib`` 与 AlterGate v0.1.0.1-20261101 发布逐文件 SHA-256 一致。",
