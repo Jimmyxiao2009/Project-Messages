@@ -280,6 +280,11 @@ namespace Yanshuai.Messages.Tests
                 Check.EqualInt(2, report.TotalMatchedRecords, "截断不改变总数");
                 Check.EqualInt(1, report.Records.Count, "明细数量受显式上限控制");
                 Check.True(report.Truncated, "明确标记截断");
+
+                tech.AppendAsync("p1", "c3", new TechLogEntry { At = now.AddDays(-2), Model = "gpt-4o", Provider = "openai", Purpose = "chat", InputTokens = 1, OutputTokens = 1, ModelCalls = 1 }, CancellationToken.None).GetAwaiter().GetResult();
+                report = global.QueryAsync(new GlobalUsageFilter(), CancellationToken.None).GetAwaiter().GetResult();
+                Check.EqualInt(2, report.ByDay.Count, "按日趋势分组");
+                Check.Contains(GlobalUsageLog.Format(report), "按日趋势", "趋势展示");
             });
 
             Runner.Add("用量计量", "Gemini 目录保留输出上限与逐字段来源", delegate

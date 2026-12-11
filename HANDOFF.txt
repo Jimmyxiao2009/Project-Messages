@@ -37,7 +37,7 @@ AlterGate 固定发布 https://github.com/MoonlightLabCN/Project-AlterGate/relea
    https://github.com/MoonlightLabCN/Project-AlterGate
 
 其他已确认的功能缺口
-- 2026-12-11 全局用量中心（提交 `0cc0ae3`）：新增 GlobalUsageLog 跨档案/会话聚合，支持时间、模型、Provider、用途、档案筛选与分组；GlobalUsagePage 提供查询、最近明细、显式截断提示与 CSV/JSON 导出。TokenTechLog 汇总逻辑抽成可复用累加器。Core 503/503，ARM Release/.NET Native 构建与 APPX 身份/Python 载荷校验通过。长日志 ARM 内存基准未测。
+- 2026-12-11 全局用量中心（提交 `0cc0ae3`）：新增 GlobalUsageLog 跨档案/会话聚合，支持时间、模型、Provider、用途、档案筛选与按日趋势分组；GlobalUsagePage 提供查询、最近明细、显式截断提示与 CSV/JSON 导出。TokenTechLog 汇总逻辑抽成可复用累加器。Core 503/503，ARM Release/.NET Native 构建与 APPX 身份/Python 载荷校验通过。长日志 ARM 内存基准未测。
 - 2026-12-11 历史模型来源展示（提交 `d2acc07`）：助手消息追加时写入 ModelName/ProviderName，时间线与输出行展示历史模型与 Provider 显示名，模型删除/改名后仍可回看。Core 502/502，ARM Release/.NET Native 构建与 APPX 身份/Python 载荷校验通过。
 - 2026-12-11 外观与崩溃日志设置闭环（提交 `44d749d`）：补齐 AiBubbleColor 设置入口、保存/校验与 AI 输出底色/对比前景绑定，旧数据默认透明；LastSeenCrash 接入崩溃日志查看标记，关于页提示未查看崩溃。Core 502/502，ARM Release/.NET Native 构建与 APPX 身份/Python 载荷校验通过。真机视觉未验。
 - 2026-12-11 翻译失败请求计量（提交 `9ab579d`）：TranslationService 在 HTTP 失败、空译文与代码块校验失败时保留 request ID、耗时、HTTP 与 token；MainPage 在失败提示前写入 translation 用途日志，不再丢失失败请求用量。Core 502/502，ARM Release/.NET Native 构建与 APPX 身份/Python 载荷校验通过。

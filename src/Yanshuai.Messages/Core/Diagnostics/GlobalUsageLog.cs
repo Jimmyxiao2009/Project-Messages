@@ -52,6 +52,7 @@ namespace Yanshuai.Messages.Core
         public List<GlobalUsageGroup> ByModel { get; set; } = new List<GlobalUsageGroup>();
         public List<GlobalUsageGroup> ByProvider { get; set; } = new List<GlobalUsageGroup>();
         public List<GlobalUsageGroup> ByPurpose { get; set; } = new List<GlobalUsageGroup>();
+        public List<GlobalUsageGroup> ByDay { get; set; } = new List<GlobalUsageGroup>();
         public int ScannedFiles { get; set; }
         public int SkippedFiles { get; set; }
         public bool Truncated { get; set; }
@@ -79,6 +80,7 @@ namespace Yanshuai.Messages.Core
             var modelGroups = new Dictionary<string, GlobalUsageGroup>(StringComparer.OrdinalIgnoreCase);
             var providerGroups = new Dictionary<string, GlobalUsageGroup>(StringComparer.OrdinalIgnoreCase);
             var purposeGroups = new Dictionary<string, GlobalUsageGroup>(StringComparer.OrdinalIgnoreCase);
+            var dayGroups = new Dictionary<DateTime, GlobalUsageGroup>();
 
             foreach (var path in files)
             {
@@ -109,6 +111,7 @@ namespace Yanshuai.Messages.Core
                     AddGroup(modelGroups, string.IsNullOrWhiteSpace(entry.Model) ? "unknown" : entry.Model, entry);
                     AddGroup(providerGroups, string.IsNullOrWhiteSpace(entry.Provider) ? "unknown" : entry.Provider, entry);
                     AddGroup(purposeGroups, string.IsNullOrEmpty(entry.Purpose) ? "chat" : entry.Purpose, entry);
+                    AddGroup(dayGroups, entry.At.UtcDateTime.Date, entry);
                     if (filter.MaxRecords <= 0 || report.Records.Count < filter.MaxRecords)
                         report.Records.Add(new GlobalUsageRecord { ProfileSlug = slug, ConversationId = conversationId, Entry = entry });
                     else report.Truncated = true;
@@ -122,6 +125,7 @@ namespace Yanshuai.Messages.Core
             report.ByModel = modelGroups.Values.OrderByDescending(x => x.TotalTokens).ToList();
             report.ByProvider = providerGroups.Values.OrderByDescending(x => x.TotalTokens).ToList();
             report.ByPurpose = purposeGroups.Values.OrderByDescending(x => x.TotalTokens).ToList();
+            report.ByDay = dayGroups.OrderBy(x => x.Key).Select(x => x.Value).ToList();
             return report;
         }
 
@@ -155,6 +159,22 @@ namespace Yanshuai.Messages.Core
                 group = new GlobalUsageGroup { Key = key };
                 groups[key] = group;
             }
+            AccumulateGroup(group, entry);
+        }
+
+        private static void AddGroup(Dictionary<DateTime, GlobalUsageGroup> groups, DateTime key, TechLogEntry entry)
+        {
+            GlobalUsageGroup group;
+            if (!groups.TryGetValue(key, out group))
+            {
+                group = new GlobalUsageGroup { Key = key.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) };
+                groups[key] = group;
+            }
+            AccumulateGroup(group, entry);
+        }
+
+        private static void AccumulateGroup(GlobalUsageGroup group, TechLogEntry entry)
+        {
             group.InputTokens += entry.InputTokens;
             group.OutputTokens += entry.OutputTokens;
             group.CachedTokens += entry.CachedTokens;
@@ -199,6 +219,11 @@ namespace Yanshuai.Messages.Core
             {
                 sb.Append("\n按用途：\n");
                 foreach (var g in report.ByPurpose) sb.Append(g.Key).Append(" · ").Append(g.TotalTokens).Append(" token · ").Append(g.ModelCalls).Append(" 次\n");
+            }
+            if (report.ByDay.Count > 0)
+            {
+                sb.Append("\n按日趋势：\n");
+                foreach (var g in report.ByDay) sb.Append(g.Key).Append(" · ").Append(g.TotalTokens).Append(" token · ").Append(g.ModelCalls).Append(" 次\n");
             }
             return sb.ToString().TrimEnd();
         }
