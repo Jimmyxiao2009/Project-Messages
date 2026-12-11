@@ -290,6 +290,9 @@ namespace Yanshuai.Messages.Tests
                 Check.True(player.Played >= 2, "分段播放了多段");
                 Check.EqualInt(player.Played, http.Requests.Count, "每段一次合成");
                 Check.EqualInt(0, system.Spoken.Count, "系统语音没用上");
+                Check.True(tts.LastUsage != null && tts.LastUsage.CloudRequests == http.Requests.Count, "云 TTS 请求次数入账");
+                Check.True(tts.LastUsage.Characters > 0, "云 TTS 字符数入账");
+                Check.EqualInt(http.Requests.Count * 3, tts.LastUsage.AudioBytes, "云 TTS 音频字节入账");
             });
 
             Runner.Add("朗读模型", "合成失败时提示原因并改用系统语音读完", delegate

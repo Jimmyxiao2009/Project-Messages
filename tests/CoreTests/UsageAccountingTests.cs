@@ -112,6 +112,7 @@ namespace Yanshuai.Messages.Tests
                 log.AppendAsync("p", "c", new TechLogEntry { Turn = 1, Model = "main", InputTokens = 10, OutputTokens = 5, ModelCalls = 1,
                     FirstTokenMs = 120, DurationMs = 800, HttpRequests = 2, Error = "partial" }, CancellationToken.None).GetAwaiter().GetResult();
                 log.AppendAsync("p", "c", new TechLogEntry { Model = "assistant", InputTokens = 4, OutputTokens = 2, ModelCalls = 1, Purpose = "assistant" }, CancellationToken.None).GetAwaiter().GetResult();
+                log.AppendAsync("p", "c", new TechLogEntry { Model = "tts-1", Provider = "openai", Purpose = "tts", TtsRequests = 2, TtsCharacters = 120, TtsAudioBytes = 600 }, CancellationToken.None).GetAwaiter().GetResult();
                 var summary = log.SummarizeAsync("p", "c", CancellationToken.None).GetAwaiter().GetResult();
                 Check.EqualInt(1, summary.Turns, "副手请求不冒充用户轮次");
                 Check.EqualInt(14, summary.InputTokens, "主副手输入都计入总量");
@@ -120,7 +121,11 @@ namespace Yanshuai.Messages.Tests
                 Check.EqualInt(1, summary.PartialTurns, "部分完成单独统计");
                 Check.EqualInt(120, (int)summary.AverageFirstTokenMs, "首字延迟进入摘要");
                 Check.Contains(TokenTechLog.Format(summary, new List<TechLogEntry>()), "平均首字：120 ms", "摘要展示首字延迟");
-                Check.True(log.ReadAsync("p", "c", 10, CancellationToken.None).GetAwaiter().GetResult().Count == 2, "两行均保留");
+                Check.True(log.ReadAsync("p", "c", 10, CancellationToken.None).GetAwaiter().GetResult().Count == 3, "三行均保留");
+                Check.EqualInt(2, summary.TtsRequests, "TTS 请求按单位统计");
+                Check.EqualInt(120, summary.TtsCharacters, "TTS 字符统计");
+                Check.EqualInt(600, summary.TtsAudioBytes, "TTS 音频字节统计");
+                Check.Contains(TokenTechLog.Format(summary, new List<TechLogEntry>()), "朗读：2 次请求，120 字符，600 音频字节", "摘要展示 TTS 单位");
             });
 
             Runner.Add("用量计量", "文件列表按字节统计且不读取二进制正文", delegate

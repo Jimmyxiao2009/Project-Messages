@@ -580,6 +580,9 @@ namespace Yanshuai.Messages.Ui
 
             var conversation = _services.Chat.Conversation;
             if (conversation == null) return;
+            var usageProfileSlug = _services.Chat.ProfileSlug;
+            var usageConversationId = conversation.Id;
+            var usageTurn = _services.Chat.TurnCounter;
 
             string text = null;
             for (int i = conversation.Messages.Count - 1; i >= 0; i--)
@@ -631,6 +634,24 @@ namespace Yanshuai.Messages.Ui
                 tts.Fallback -= fallback;
                 if (_speechCts == cts) _speechCts = null;
                 RunOnUi(delegate { SpeechBar.Visibility = Visibility.Collapsed; });
+                var usage = tts.LastUsage;
+                if (usage != null && usage.CloudRequests > 0 && _services.TechLog != null)
+                    await _services.TechLog.AppendAsync(usageProfileSlug, usageConversationId, new TechLogEntry
+                    {
+                        At = _services.Clock.UtcNow,
+                        Turn = usageTurn,
+                        Model = usage.Model,
+                        Provider = usage.Provider,
+                        Host = usage.Host,
+                        DurationMs = usage.DurationMs,
+                        HttpRequests = usage.CloudRequests,
+                        RequestId = usage.RequestId,
+                        Purpose = "tts",
+                        Error = usage.ErrorCode ?? "",
+                        TtsRequests = usage.CloudRequests,
+                        TtsCharacters = usage.Characters,
+                        TtsAudioBytes = usage.AudioBytes
+                    }, System.Threading.CancellationToken.None);
             }
         }
 

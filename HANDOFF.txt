@@ -37,6 +37,7 @@ AlterGate 固定发布 https://github.com/MoonlightLabCN/Project-AlterGate/relea
    https://github.com/MoonlightLabCN/Project-AlterGate
 
 其他已确认的功能缺口
+- 2026-12-11 云 TTS 用量计量（待提交）：TtsService 记录稳定 request ID、模型/Provider/Host、请求次数、字符数、音频字节、耗时与错误码；MainPage 将云 TTS 写入原会话技术日志。TokenTechLog 新增 TTS 摘要，不伪造聊天 token。Core 495/495，ARM Release/.NET Native 构建与 APPX 身份/Python 载荷校验通过。真实 TTS 服务与账单未验。
 - 2026-12-11 模型原始价格元数据（提交 `c6fcbc0`）：ModelMetadata 新增 ModelPrice，保留币种、单位、输入/输出、缓存读写、推理、请求价、原始 JSON 与观测时间；PriceTier 仅用于排序，未知不伪造免费。模型详情展示原始价格，克隆与覆盖同步保留。Core 495/495，ARM Release/.NET Native 构建与 APPX 身份/Python 载荷校验通过。models.dev 外部目录与真实账单未验。
 - 2026-12-11 结构化输出探测（提交 `317dd3a`）：ApiTestPage 新增用户主动触发的 JSON Schema 探测；OpenAI Chat/Responses 使用 json_schema，Gemini 使用 JSON MIME/OpenAPI Schema，Anthropic 强制 structured_output 工具调用。探测验证响应内容并记录模型/Provider/耗时/HTTP 次数，Schema 纳入上下文估算。四 Provider fixture 与有效/无效响应测试通过；Core 494/494，ARM Release/.NET Native 构建与 APPX 身份/Python 载荷校验通过。真实 Provider 探测未执行，可能收费。
 - 2026-12-11 可移植会话附件包（提交 `2e7aab1`）：新增 ZIP 会话包，导出会话 JSON 与正文/分支附件；导入创建新会话、重映射附件路径，并校验路径穿越、缺失附件与大小上限。数据页新增导出/导入入口。往返字节、分支附件、缺失附件与越界引用测试通过；Core 492/492，ARM Release/.NET Native 构建与 APPX 身份/Python 载荷校验通过。W10M 文件选择器与 SD 卡未验。

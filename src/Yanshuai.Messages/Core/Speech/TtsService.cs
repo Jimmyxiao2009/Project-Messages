@@ -11,6 +11,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -57,6 +58,20 @@ namespace Yanshuai.Messages.Core
         }
     }
 
+    public sealed class TtsUsage
+    {
+        public string RequestId { get; set; } = "";
+        public string Model { get; set; } = "";
+        public string Provider { get; set; } = "";
+        public string Host { get; set; } = "";
+        public int CloudRequests { get; set; }
+        public int Characters { get; set; }
+        public int AudioBytes { get; set; }
+        public bool UsedSystem { get; set; }
+        public long DurationMs { get; set; }
+        public string ErrorCode { get; set; } = "";
+    }
+
     public sealed class TtsService
     {
         private readonly ISpeechSynthesizer _synth;
@@ -98,6 +113,8 @@ namespace Yanshuai.Messages.Core
 
         public event Action Completed;
 
+        public TtsUsage LastUsage { get; private set; }
+
         public bool IsSpeaking
         {
             get
@@ -129,6 +146,17 @@ namespace Yanshuai.Messages.Core
             }
             if (selected.Count == 0) return;
 
+            var usage = new TtsUsage { RequestId = "tts-" + Guid.NewGuid().ToString("N") };
+            if (settings.Cloud != null && settings.Cloud.Api != null)
+            {
+                usage.Model = settings.Cloud.Api.Model;
+                usage.Provider = settings.Cloud.Api.Provider;
+                Uri host;
+                if (Uri.TryCreate(settings.Cloud.Api.EffectiveUrl, UriKind.Absolute, out host)) usage.Host = host.Host;
+            }
+            LastUsage = usage;
+            var stopwatch = Stopwatch.StartNew();
+
             int myGeneration;
             lock (_gate)
             {
@@ -139,18 +167,25 @@ namespace Yanshuai.Messages.Core
             // 打断上一次：先让它自己发现代数变了，再停引擎
             await StopEnginesAsync().ConfigureAwait(false);
 
-            var task = RunAsync(selected, settings, myGeneration, ct);
-            lock (_gate) _current = task;
-
-            await task.ConfigureAwait(false);
+            try
+            {
+                var task = RunAsync(selected, settings, myGeneration, ct, usage);
+                lock (_gate) _current = task;
+                await task.ConfigureAwait(false);
+            }
+            finally
+            {
+                stopwatch.Stop();
+                usage.DurationMs = stopwatch.ElapsedMilliseconds;
+            }
         }
 
-        private async Task RunAsync(List<SpeechChunk> chunks, TtsSettings settings, int generation, CancellationToken ct)
+        private async Task RunAsync(List<SpeechChunk> chunks, TtsSettings settings, int generation, CancellationToken ct, TtsUsage usage)
         {
             int start = 0;
             if (CloudReady(settings))
             {
-                start = await RunCloudAsync(chunks, settings, generation, ct).ConfigureAwait(false);
+                start = await RunCloudAsync(chunks, settings, generation, ct, usage).ConfigureAwait(false);
                 if (start < 0) return;
             }
             else if (!string.IsNullOrEmpty(settings.CloudProblem))
@@ -161,7 +196,7 @@ namespace Yanshuai.Messages.Core
             if (start < chunks.Count)
             {
                 if (!_synth.IsAvailable) return;
-                if (!await RunSystemAsync(chunks, start, settings, generation, ct).ConfigureAwait(false)) return;
+                if (!await RunSystemAsync(chunks, start, settings, generation, ct, usage).ConfigureAwait(false)) return;
             }
 
             if (IsCurrent(generation))
@@ -175,9 +210,9 @@ namespace Yanshuai.Messages.Core
         /// 朗读模型：播第 i 段时已经在合成第 i+1 段，段与段之间不再等网络。
         /// 返回值：-1 = 被打断 / 取消；chunks.Count = 全部读完；其他 = 从这一段起改用系统语音。
         /// </summary>
-        private async Task<int> RunCloudAsync(List<SpeechChunk> chunks, TtsSettings settings, int generation, CancellationToken ct)
+        private async Task<int> RunCloudAsync(List<SpeechChunk> chunks, TtsSettings settings, int generation, CancellationToken ct, TtsUsage usage)
         {
-            Task<CloudSpeechResult> next = Fetch(settings, chunks[0].Text, ct);
+            Task<CloudSpeechResult> next = Fetch(settings, chunks[0].Text, ct, usage);
             for (int i = 0; i < chunks.Count; i++)
             {
                 if (!IsCurrent(generation) || ct.IsCancellationRequested) return -1;
@@ -189,12 +224,14 @@ namespace Yanshuai.Messages.Core
 
                 if (!audio.Ok)
                 {
+                    usage.ErrorCode = "tts_cloud_error";
                     _log.Log(LogLevel.Warning, "tts", "朗读模型失败：" + audio.Error);
                     RaiseFallback(audio.Error);
                     return i;
                 }
 
-                next = i + 1 < chunks.Count ? Fetch(settings, chunks[i + 1].Text, ct) : null;
+                next = i + 1 < chunks.Count ? Fetch(settings, chunks[i + 1].Text, ct, usage) : null;
+                if (audio.Audio != null) usage.AudioBytes += audio.Audio.Length;
 
                 var handler = Progress;
                 if (handler != null) handler(i + 1, chunks.Count);
@@ -217,8 +254,10 @@ namespace Yanshuai.Messages.Core
             return chunks.Count;
         }
 
-        private Task<CloudSpeechResult> Fetch(TtsSettings settings, string text, CancellationToken ct)
+        private Task<CloudSpeechResult> Fetch(TtsSettings settings, string text, CancellationToken ct, TtsUsage usage)
         {
+            usage.CloudRequests++;
+            usage.Characters += text != null ? text.Length : 0;
             return CloudSpeech.SynthesizeAsync(_http, settings.Cloud, text, settings.Rate, ct);
         }
 
@@ -229,8 +268,9 @@ namespace Yanshuai.Messages.Core
         }
 
         /// <summary>系统语音从 start 段读到底。被打断返回 false。</summary>
-        private async Task<bool> RunSystemAsync(List<SpeechChunk> chunks, int start, TtsSettings settings, int generation, CancellationToken ct)
+        private async Task<bool> RunSystemAsync(List<SpeechChunk> chunks, int start, TtsSettings settings, int generation, CancellationToken ct, TtsUsage usage)
         {
+            usage.UsedSystem = true;
             for (int i = start; i < chunks.Count; i++)
             {
                 if (!IsCurrent(generation)) return false;
