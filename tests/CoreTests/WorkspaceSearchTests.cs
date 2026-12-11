@@ -131,6 +131,33 @@ namespace Yanshuai.Messages.Tests
                 Check.EqualInt(7, messageHits, "同一会话七条命中全部保留");
             });
 
+            Runner.Add("全局搜索", "类型与档案筛选保持分页结果正确", delegate
+            {
+                var store = new InMemoryFileStore();
+                var workspace = new Workspace(store, new InMemorySecretStore(), NullLogger.Instance, SystemClock.Instance);
+                workspace.InitializeAsync().GetAwaiter().GetResult();
+                var a = workspace.CreateProfileAsync("共同词甲", "filter-a").GetAwaiter().GetResult();
+                var b = workspace.CreateProfileAsync("共同词乙", "filter-b").GetAwaiter().GetResult();
+                var ca = workspace.CreateConversation(a, "会话甲");
+                ca.Messages.Add(new Message { Role = MessageRole.User, Content = "共同词内容" });
+                workspace.SaveConversationAsync(a.Slug, ca).GetAwaiter().GetResult();
+                var cb = workspace.CreateConversation(b, "会话乙");
+                cb.Messages.Add(new Message { Role = MessageRole.User, Content = "共同词内容" });
+                workspace.SaveConversationAsync(b.Slug, cb).GetAwaiter().GetResult();
+
+                var hits = workspace.Search.SearchAsync("共同词", CancellationToken.None, 0, 20,
+                    new WorkspaceSearchFilter { Scope = "conversation", ProfileId = a.Id }).GetAwaiter().GetResult();
+                Check.EqualInt(1, hits.Count, "只返回甲档案会话命中");
+                Check.Equal(ca.Id, hits[0].Id, "会话 ID 正确");
+                hits = workspace.Search.SearchAsync("共同词", CancellationToken.None, 0, 20,
+                    new WorkspaceSearchFilter { Scope = "profile", ProfileId = b.Id }).GetAwaiter().GetResult();
+                Check.EqualInt(1, hits.Count, "只返回乙档案命中");
+                Check.Equal("profile", hits[0].Kind, "类型为档案");
+                hits = workspace.Search.SearchAsync("共同词", CancellationToken.None, 0, 20,
+                    new WorkspaceSearchFilter { Scope = "memory" }).GetAwaiter().GetResult();
+                Check.EqualInt(0, hits.Count, "记忆范围不混入会话");
+            });
+
             Runner.Add("全局搜索", "查询与失效并发时使用稳定索引快照", delegate
             {
                 var store = new InMemoryFileStore();

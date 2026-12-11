@@ -18,6 +18,19 @@ namespace Yanshuai.Messages.Core
         public int Score;
     }
 
+    public sealed class WorkspaceSearchFilter
+    {
+        public string Scope { get; set; } = "";
+        public string ProfileId { get; set; } = "";
+
+        public bool Includes(string kind)
+        {
+            if (string.IsNullOrEmpty(Scope)) return true;
+            if (Scope == "memory") return kind == "memory" || kind == "global-memory";
+            return string.Equals(Scope, kind, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
     /// <summary>工作区搜索。会话正文按工作区版本缓存，命中定位到具体消息而不是整份会话。</summary>
     public sealed class WorkspaceSearch
     {
@@ -54,8 +67,9 @@ namespace Yanshuai.Messages.Core
         }
 
         public async Task<List<WorkspaceSearchHit>> SearchAsync(
-            string query, CancellationToken ct, int offset, int limit)
+            string query, CancellationToken ct, int offset, int limit, WorkspaceSearchFilter filter = null)
         {
+            filter = filter ?? new WorkspaceSearchFilter();
             var result = new List<WorkspaceSearchHit>();
             if (string.IsNullOrWhiteSpace(query)) return result;
             query = query.Trim();
@@ -94,6 +108,8 @@ namespace Yanshuai.Messages.Core
             foreach (var profile in _workspace.Profiles)
             {
                 ct.ThrowIfCancellationRequested();
+                if (!filter.Includes("profile")) continue;
+                if (!string.IsNullOrEmpty(filter.ProfileId) && profile.Id != filter.ProfileId) continue;
                 int score = MatchScore(profile.Name, query, 100) + MatchScore(profile.Persona.Description, query, 20);
                 if (score > 0)
                 {
@@ -108,6 +124,8 @@ namespace Yanshuai.Messages.Core
             foreach (var conversation in conversations)
             {
                 ct.ThrowIfCancellationRequested();
+                if (!filter.Includes("conversation")) continue;
+                if (!string.IsNullOrEmpty(filter.ProfileId) && conversation.ProfileId != filter.ProfileId) continue;
                 int titleScore = MatchScore(conversation.Title, query, 80);
                 if (titleScore > 0)
                 {
@@ -143,6 +161,8 @@ namespace Yanshuai.Messages.Core
             foreach (var profile in _workspace.Profiles)
             {
                 ct.ThrowIfCancellationRequested();
+                if (!filter.Includes("memory")) continue;
+                if (!string.IsNullOrEmpty(filter.ProfileId) && profile.Id != filter.ProfileId) continue;
                 var memory = await JsonStore.TryReadAsync<MemoryFile>(_store,
                     WorkspaceLayout.MemoryFile(profile.Slug), _log).ConfigureAwait(false);
                 if (memory != null)
@@ -162,7 +182,7 @@ namespace Yanshuai.Messages.Core
             }
             var global = await JsonStore.TryReadAsync<MemoryFile>(_store,
                 WorkspaceLayout.SharedGlobalMemory, _log).ConfigureAwait(false);
-            if (global != null)
+            if (global != null && filter.Includes("global-memory") && string.IsNullOrEmpty(filter.ProfileId))
                 foreach (var item in global.Items)
                 {
                     ct.ThrowIfCancellationRequested();

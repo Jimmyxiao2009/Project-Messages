@@ -12,11 +12,17 @@ namespace Yanshuai.Messages.Ui.Pages
         {
             Title("全局搜索","工作区");
             var query=Field("搜索档案、会话正文与记忆","");
+            var scope=Choice("范围",new[]{"全部","档案","会话","记忆"},"全部");
+            var profileNames=new System.Collections.Generic.List<string>{"全部档案"};
+            var profileIds=new System.Collections.Generic.List<string>{""};
+            foreach(var p in W.Profiles){profileNames.Add(p.Name);profileIds.Add(p.Id);}
+            var profile=Choice("档案",profileNames.ToArray(),"全部档案");
             var results=new StackPanel();Body.Children.Add(results);
             const int pageSize=50;
             int offset=0;
             bool loading=false;
             string lastQuery=null;
+            string lastFilter=null;
 
             Action<WorkspaceSearchHit> addHit = delegate(WorkspaceSearchHit item)
             {
@@ -52,13 +58,22 @@ namespace Yanshuai.Messages.Ui.Pages
                 try
                 {
                     string q=Required(query);
-                    if(!append || lastQuery!=q)
+                    int profileIndex=Math.Max(0,profile.SelectedIndex);
+                    string filterKey=scope.SelectedIndex+":"+profileIndex;
+                    if(!append || lastQuery!=q || lastFilter!=filterKey)
                     {
                         results.Children.Clear();
                         offset=0;
                         lastQuery=q;
+                        lastFilter=filterKey;
                     }
-                    var hits=await W.Search.SearchAsync(q,Lifetime.Token,offset,pageSize);
+                    string[] scopes={"","profile","conversation","memory"};
+                    var filter=new WorkspaceSearchFilter
+                    {
+                        Scope=scopes[Math.Max(0,Math.Min(scopes.Length-1,scope.SelectedIndex))],
+                        ProfileId=profileIndex>=0&&profileIndex<profileIds.Count?profileIds[profileIndex]:""
+                    };
+                    var hits=await W.Search.SearchAsync(q,Lifetime.Token,offset,pageSize,filter);
                     if(hits.Count==0)
                     {
                         Status.Text=append?"没有更多结果。":"没有匹配的结果。";
