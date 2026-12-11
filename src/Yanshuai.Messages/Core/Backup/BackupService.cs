@@ -208,9 +208,10 @@ namespace Yanshuai.Messages.Core
                         {
                             throw;
                         }
-                        catch (Exception)
+                        catch (Exception ex)
                         {
-                            result.Warnings.Add("跳过无法读取的文件：" + file);
+                            result.Error = "备份失败（" + file + "）：" + ex.Message;
+                            return result;
                         }
                     }
 

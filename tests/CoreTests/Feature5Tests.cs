@@ -11,6 +11,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Text;
 using System.Threading;
+using System.Threading.Tasks;
 using Yanshuai.Messages.Core;
 
 namespace Yanshuai.Messages.Tests
@@ -109,6 +110,18 @@ namespace Yanshuai.Messages.Tests
                     CancellationToken.None).Wait();
 
                 Check.True(calls > 0, "进度回调至少被调一次");
+            });
+
+            Runner.Add("备份", "文件读取失败时整次备份失败而不是静默缺项", delegate
+            {
+                var env = BuildEnv();
+                var store = new FailingReadStore(env.Store, "test/files/notes.md");
+                var backup = new BackupService(store, NullLogger.Instance, SystemClock.Instance);
+                store.WriteTextAsync("test/files/notes.md", "important").GetAwaiter().GetResult();
+                var result = backup.CreateAsync(new MemoryStream(), env.Workspace, "1", "", null, CancellationToken.None).GetAwaiter().GetResult();
+                Check.False(result.Ok, "备份应失败");
+                Check.Contains(result.Error, "notes.md", "指出失败文件");
+                Check.EqualInt(0, result.Warnings.Count, "不把缺项当成功警告");
             });
 
             Runner.Add("备份", "空工作区给出可读错误", delegate
@@ -291,6 +304,31 @@ namespace Yanshuai.Messages.Tests
         }
 
         // ═════════════ 辅助 ═════════════
+        private sealed class FailingReadStore : IFileStore
+        {
+            private readonly IFileStore _inner;
+            private readonly string _failPath;
+            public FailingReadStore(IFileStore inner, string failPath) { _inner = inner; _failPath = failPath; }
+            public Task<bool> ExistsAsync(string path) { return _inner.ExistsAsync(path); }
+            public Task<string> ReadTextAsync(string path) { return _inner.ReadTextAsync(path); }
+            public Task WriteTextAsync(string path, string content) { return _inner.WriteTextAsync(path, content); }
+            public Task AppendTextAsync(string path, string content) { return _inner.AppendTextAsync(path, content); }
+            public Task<byte[]> ReadBytesAsync(string path)
+            {
+                if (path == _failPath) throw new IOException("simulated read failure");
+                return _inner.ReadBytesAsync(path);
+            }
+            public Task<long> GetLengthAsync(string path) { return _inner.GetLengthAsync(path); }
+            public Task<DateTimeOffset> GetLastModifiedAsync(string path) { return _inner.GetLastModifiedAsync(path); }
+            public Task WriteBytesAsync(string path, byte[] data) { return _inner.WriteBytesAsync(path, data); }
+            public Task DeleteAsync(string path) { return _inner.DeleteAsync(path); }
+            public Task<IReadOnlyList<string>> ListFilesAsync(string dir, bool recursive) { return _inner.ListFilesAsync(dir, recursive); }
+            public Task<IReadOnlyList<string>> ListDirectoriesAsync(string dir) { return _inner.ListDirectoriesAsync(dir); }
+            public Task EnsureDirectoryAsync(string dir) { return _inner.EnsureDirectoryAsync(dir); }
+            public Task MoveAsync(string from, string to) { return _inner.MoveAsync(from, to); }
+            public string GetAbsolutePath(string path) { return _inner.GetAbsolutePath(path); }
+        }
+
         private sealed class Env
         {
             public InMemoryFileStore Store;

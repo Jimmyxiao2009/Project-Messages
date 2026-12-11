@@ -10,7 +10,7 @@ GitHub Actions 工作流 .github/workflows/arm-build.yml 在 Tag 推送时运行
 构建与验证
 本地 .NET 10 用于 Core 测试。
 dotnet run --project tests/CoreTests/CoreTests.csproj -c Release
-在 fix/quality-audit-20261211 上复测为 477/477 通过；发布工作流会在每次 Tag 构建前重新运行全部 Core 回归测试。
+在 fix/quality-audit-20261211 上复测为 478/478 通过；发布工作流会在每次 Tag 构建前重新运行全部 Core 回归测试。
 注意：本机若存在环境变量 Version=V3.6.0.0（或 Ice-Version），MSBuild 会把它当项目版本，NuGet 报 MSB4181，真实原因是 obj/project.assets.json 里的 NU1105；运行前在当前进程执行 Remove-Item Env:Version,Env:Ice-Version 即可，不要改系统环境。
 
 UWP 用 .github/workflows/arm-build.yml 在 GitHub Actions 的 windows-2022 上构建。工作流从固定发布取得 PythonTerminal_0.1.0.1_ARM.appx，校验 SHA-256，提取 python-uwp.dll、z.dll 和完整 Lib 目录，再通过 /p:PyUwpRuntimeDir=<目录> 交给 ARM Release 构建。言枢使用自己的清单和签名配置。
@@ -37,6 +37,7 @@ AlterGate 固定发布 https://github.com/MoonlightLabCN/Project-AlterGate/relea
    https://github.com/MoonlightLabCN/Project-AlterGate
 
 其他已确认的功能缺口
+- 2026-12-11 备份缺项修复（待提交）：CreateAsync 文件读取失败不再静默跳过并返回成功，而是整次失败并标明文件名；故障注入回归通过。Core 478/478，ARM Release/.NET Native 构建与 APPX 身份/Python 载荷校验通过。
 - 2026-12-11 MCP 请求并发收尾（提交 `20868fe`）：McpClient 串行化同一 session 的请求，初始化/列表/调用与失效重试不交叉；重试只重放当前调用。MCP 专项 5/5，Core 477/477，ARM Release/.NET Native 构建与 APPX 身份/Python 载荷校验通过。真实 MCP 服务未验。
 - 2026-12-11 记忆单实例并发收尾（提交 `c54a39a`）：补齐 Add/Update/Remove/Configure、向量/关键词索引、无输入上下文块、剪枝与向量补算的锁保护，向量计算使用条目快照；40 次并发增删改查回归通过。Core 476/476，ARM Release/.NET Native 构建与 APPX 身份/Python 载荷校验通过。真实嵌入与低内存未验。
 - 2026-12-11 会话附件回收闭环（提交 `55e936f`）：移动会话复制附件后删除源文件；回将会话附件移入独立回收项而非永久删除，恢复会话时还原，永久清理同步删除关联附件；回收站附件项不可单独恢复。移动/回收/恢复回归通过，Core 475/475，ARM Release/.NET Native 构建与 APPX 身份/Python 载荷校验通过。断电/空间不足未验。
