@@ -246,8 +246,12 @@ namespace Yanshuai.Messages.Core
 
             try
             {
-                var response = await SearchProviderFactory.SearchAsync(settings, context.Http,
+                var record = await SearchProviderFactory.SearchTrackedAsync(settings, context.Http,
                     query, market, max, ct).ConfigureAwait(false);
+                context.ReportSearch?.Invoke(record);
+                if (!string.IsNullOrEmpty(record.ErrorCode))
+                    return ToolResult.Failure(record.ErrorMessage, record.ErrorCode);
+                var response = record.Response;
                 if (response.Results.Count == 0 && string.IsNullOrWhiteSpace(response.Answer))
                     return ToolResult.Success("没有找到相关结果。", response.Provider + " · 0 条结果");
 

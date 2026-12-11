@@ -127,6 +127,31 @@ namespace Yanshuai.Messages.Tests
                 Check.Equal("https://bing.example.test/search", settings.Search.GetBaseUrl("bing"), "Bing 保留旧地址");
             });
 
+            Runner.Add("搜索 Provider", "调用记录包含用途耗时 HTTP 次数且不保存查询正文", delegate
+            {
+                var http = new FakeHttpTransport { NextBody = "{\"results\":[{\"title\":\"T\",\"url\":\"https://example.com/a\",\"content\":\"C\"}]}" };
+                var settings = new SearchSettings { Provider = "tavily", ApiKey = "secret" };
+                var record = SearchProviderFactory.SearchTrackedAsync(settings, http, "private query", "zh-CN", 3, CancellationToken.None).GetAwaiter().GetResult();
+                Check.Equal("", record.ErrorCode, "成功");
+                Check.Contains(record.Response.RequestId, "search-", "稳定请求 ID");
+                Check.EqualInt(1, record.Response.HttpRequests, "HTTP 次数");
+                Check.EqualInt(1, record.Response.Results.Count, "结果数");
+                var json = JObject.FromObject(record.Response);
+                Check.False(json.ToString().Contains("private query"), "记录不含查询正文");
+                Check.False(json.ToString().Contains("secret"), "记录不含密钥");
+            });
+
+            Runner.Add("搜索 Provider", "搜索失败记录错误码且仍不回退其他源", delegate
+            {
+                var http = new FakeHttpTransport { NextStatus = 429, NextBody = "{\"error\":{\"message\":\"limited\"}}" };
+                var settings = new SearchSettings { Provider = "tavily", ApiKey = "secret" };
+                var record = SearchProviderFactory.SearchTrackedAsync(settings, http, "q", "zh-CN", 3, CancellationToken.None).GetAwaiter().GetResult();
+                Check.Equal("http_429", record.ErrorCode, "错误码");
+                Check.Contains(record.ErrorMessage, "Tavily", "指明实际源");
+                Check.EqualInt(1, http.Requests.Count, "没有回退");
+                Check.EqualInt(1, record.Response.HttpRequests, "失败请求也计数");
+            });
+
             Runner.Add("搜索 Provider", "未知搜索源不会默认回退 Bing", delegate
             {
                 var http = new FakeHttpTransport();

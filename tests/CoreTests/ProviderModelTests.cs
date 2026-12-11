@@ -57,6 +57,16 @@ namespace Yanshuai.Messages.Tests
                 Check.Equal("Bearer b-key",http.Requests[2].Headers["Authorization"],"B 密钥");
                 Check.Equal("one",http.Requests[1].Headers["X-Tenant"],"分页保留自定义头");
             });
+            Runner.Add("Provider 模型", "Gemini 模型目录支持分页去重并保留查询参数", delegate {
+                var http = new GeminiPagedTransport();
+                var api = new ApiProfile { Provider = "gemini", Url = "https://gemini.test/v1beta", ModelsUrl = "https://gemini.test/v1beta/models?key=test" };
+                var result = ModelCatalog.FetchAsync(http, api, "k", NullLogger.Instance, CancellationToken.None).GetAwaiter().GetResult();
+                Check.True(result.Ok, "分页成功");
+                Check.EqualInt(2, result.Models.Count, "跨页去重");
+                Check.Contains(http.Requests[1].Url, "pageToken=next", "下一页游标");
+                Check.Contains(http.Requests[1].Url, "key=test", "保留原查询参数");
+            });
+
             Runner.Add("Provider 模型", "重复分页游标不会把不完整列表存成成功", delegate {
                 var result=ModelCatalog.FetchAsync(new PagedModelsTransport { RepeatCursor=true },new ApiProfile { Url="https://a.test/v1" },"k",NullLogger.Instance,CancellationToken.None).GetAwaiter().GetResult();
                 Check.False(result.Ok,"拒绝循环分页");
@@ -218,6 +228,20 @@ namespace Yanshuai.Messages.Tests
                 Check.True(ModelSelection.ResolveVision(profile,api),"元数据覆盖两级开关");
             });
         }
+    }
+
+    public sealed class GeminiPagedTransport : IHttpTransport
+    {
+        public readonly List<HttpRequestSpec> Requests = new List<HttpRequestSpec>();
+        public Task<HttpResponseSpec> SendAsync(HttpRequestSpec request, CancellationToken ct)
+        {
+            Requests.Add(request);
+            string body = request.Url.Contains("pageToken=")
+                ? "{\"models\":[{\"name\":\"models/gemini-2.5-flash\",\"inputTokenLimit\":1048576},{\"name\":\"models/gemini-2.5-pro\",\"inputTokenLimit\":1048576}]}"
+                : "{\"models\":[{\"name\":\"models/gemini-2.5-flash\",\"inputTokenLimit\":1048576}],\"nextPageToken\":\"next\"}";
+            return Task.FromResult(new HttpResponseSpec { StatusCode = 200, Body = body });
+        }
+        public Task StreamLinesAsync(HttpRequestSpec request, Func<string, bool> onLine, CancellationToken ct) { throw new NotSupportedException(); }
     }
 
     public sealed class PagedModelsTransport : IHttpTransport

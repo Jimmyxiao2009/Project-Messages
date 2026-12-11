@@ -22,6 +22,11 @@ namespace Yanshuai.Messages.Core
         public string Answer { get; set; } = "";
         public List<SearchResult> Results { get; set; } = new List<SearchResult>();
         public List<string> Images { get; set; } = new List<string>();
+        public string RequestId { get; set; } = "";
+        public DateTimeOffset StartedAtUtc { get; set; } = DateTimeOffset.UtcNow;
+        public long DurationMs { get; set; }
+        public int HttpRequests { get; set; }
+        public string ErrorCode { get; set; } = "";
 
         public static SearchResponse Normalize(string provider, IEnumerable<SearchResult> results, int maxResults)
         {
@@ -59,12 +64,21 @@ namespace Yanshuai.Messages.Core
         public string Market { get; set; } = "zh-CN";
         public SearchSettings Settings { get; set; } = new SearchSettings();
         public int MaxResults { get; set; } = 5;
+        public string RequestId { get; set; } = "";
     }
 
     public interface ISearchProvider
     {
         string Name { get; }
         Task<SearchResponse> SearchAsync(SearchRequest request, CancellationToken ct);
+    }
+
+    public sealed class SearchCallRecord
+    {
+        public SearchResponse Response { get; set; }
+        public string ErrorCode { get; set; } = "";
+        public string ErrorMessage { get; set; } = "";
+        public int StatusCode { get; set; }
     }
 
     public sealed class SearchProviderException : Exception

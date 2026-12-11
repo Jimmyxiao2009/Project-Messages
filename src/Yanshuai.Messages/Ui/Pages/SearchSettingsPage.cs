@@ -1,3 +1,4 @@
+using System;
 using System.Threading.Tasks;
 using Windows.UI.Xaml.Controls;
 using Yanshuai.Messages.Core;
@@ -59,6 +60,31 @@ namespace Yanshuai.Messages.Ui.Pages
                 W.Settings.Search = draft;
                 await W.SaveSettingsAsync();
             });
+            Command("测试当前搜索源", Symbol.Refresh, async delegate {
+                RequireIdle();
+                var draft = JsonBridge.Clone(source);
+                draft.Provider = (string)provider.SelectedItem;
+                draft.SetBaseUrl(draft.Provider, url.Text.Trim());
+                draft.ApiKey = key.Password;
+                draft.MaxResults = Int(count, 1, 50);
+                draft.Depth = Int(depth, 0, 1000000);
+                draft.TimeoutSeconds = Int(timeout, 1, 120);
+                draft.AllowFetchPage = fetch.IsOn;
+                draft.TavilyDepth = (string)tavilyDepth.SelectedItem;
+                draft.Topic = (string)topic.SelectedItem;
+                draft.TimeRange = (string)timeRange.SelectedItem;
+                draft.IncludeDomains = include.Text.Trim();
+                draft.ExcludeDomains = exclude.Text.Trim();
+                draft.IncludeAnswer = answer.IsOn;
+                draft.IncludeImages = images.IsOn;
+                draft.IncludeRawContent = raw.IsOn;
+                var record = await SearchProviderFactory.SearchTrackedAsync(draft, S.Http, "测试", "zh-CN", 3, Lifetime.Token);
+                if (!string.IsNullOrEmpty(record.ErrorCode)) throw new InvalidOperationException(record.ErrorMessage);
+                Section("实测结果");
+                Text(record.Response.Provider + " · " + record.Response.Results.Count + " 条 · " + record.Response.HttpRequests + " 次 HTTP · " + record.Response.DurationMs + " ms", true);
+                foreach (var hit in record.Response.Results) Text(hit.Title + "\n" + hit.Url, true);
+                if (!string.IsNullOrWhiteSpace(record.Response.Answer)) Text("摘要：" + record.Response.Answer, true);
+            }, true);
             return Task.CompletedTask;
         }
     }

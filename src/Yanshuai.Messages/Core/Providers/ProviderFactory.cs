@@ -183,14 +183,41 @@ namespace Yanshuai.Messages.Core
 
             try
             {
-                var response = await http.SendAsync(spec, ct).ConfigureAwait(false);
-                if (!response.IsSuccess)
+                var seen = new HashSet<string>(StringComparer.Ordinal);
+                var cursors = new HashSet<string>(StringComparer.Ordinal);
+                for (int page = 0; page < 25; page++)
                 {
-                    result.Error = "服务端返回 " + response.StatusCode.ToString(CultureInfo.InvariantCulture) + "。";
-                    return result;
-                }
+                    var response = await http.SendAsync(spec, ct).ConfigureAwait(false);
+                    if (!response.IsSuccess)
+                    {
+                        result.Error = "服务端返回 " + response.StatusCode.ToString(CultureInfo.InvariantCulture) + "。";
+                        return result;
+                    }
 
-                result.Entries.AddRange(GeminiChatProvider.ParseModelList(response.Body));
+                    var token = JToken.Parse(response.Body);
+                    var rootObject = token as JObject;
+                    var models = rootObject != null ? rootObject["models"] as JArray : null;
+                    if (models == null)
+                    {
+                        result.Error = "响应里没有找到 Gemini 模型列表。";
+                        return result;
+                    }
+                    foreach (var metadata in GeminiChatProvider.ParseModelList(response.Body))
+                    {
+                        if (string.IsNullOrEmpty(metadata.ModelId) || !seen.Add(metadata.ModelId)) continue;
+                        result.Entries.Add(metadata);
+                    }
+                    string cursor = rootObject != null ? JsonStr(rootObject["nextPageToken"]) : null;
+                    if (string.IsNullOrEmpty(cursor)) break;
+                    if (!cursors.Add(cursor) || page == 24)
+                    {
+                        result.Error = "Gemini 模型列表分页未完成，旧模型列表已保留。";
+                        return result;
+                    }
+                    var builder = new UriBuilder(spec.Url);
+                    builder.Query = builder.Query.TrimStart('?') + (builder.Query.Length > 1 ? "&" : "") + "pageToken=" + Uri.EscapeDataString(cursor);
+                    spec.Url = builder.Uri.AbsoluteUri;
+                }
 
                 result.Entries.Sort(delegate (ModelMetadata a, ModelMetadata b)
                 {

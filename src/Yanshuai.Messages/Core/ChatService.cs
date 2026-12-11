@@ -325,6 +325,7 @@ namespace Yanshuai.Messages.Core
             var promptContext = await BuildPromptContextAsync(userMessage, ct, effectiveApi).ConfigureAwait(false);
 
             var toolContext = BuildToolContext(promptContext, 0);
+            toolContext.ReportSearch = RecordSearch;
             promptContext.ActiveSkills = toolContext.ActiveSkills;
             List<ITool> tools;
             var scopedRegistry = BuildScopedRegistry(Conversation, toolContext, out tools);
@@ -882,6 +883,9 @@ namespace Yanshuai.Messages.Core
             if (parentTools != null && result.UsageRecords != null)
                 foreach (var usage in result.UsageRecords)
                     parentTools.ReportUsageRecord?.Invoke(usage);
+            if (parentTools != null && result.SearchRecords != null)
+                foreach (var record in result.SearchRecords)
+                    parentTools.ReportSearch?.Invoke(record);
             if (result.FinalMessage != null && !string.IsNullOrEmpty(result.FinalMessage.Content))
             {
                 return result.FinalMessage.Content;
@@ -966,6 +970,30 @@ namespace Yanshuai.Messages.Core
         // ═════════════════════════════════════════════════════════════════
         // 副手模型：起标题、翻译、回复建议、压缩、记忆整理
         // ═════════════════════════════════════════════════════════════════
+
+        private void RecordSearch(SearchCallRecord record)
+        {
+            if (record == null || record.Response == null || TechLog == null) return;
+            var response = record.Response;
+            TechLog.AppendAsync(ProfileSlug, Conversation.Id, new TechLogEntry
+            {
+                At = response.StartedAtUtc,
+                Turn = TurnCounter,
+                Model = "",
+                Provider = response.Provider,
+                InputTokens = 0,
+                OutputTokens = 0,
+                DurationMs = response.DurationMs,
+                ModelCalls = 0,
+                ToolCalls = 0,
+                RequestId = response.RequestId,
+                Purpose = "search",
+                Error = record.ErrorCode ?? response.ErrorCode,
+                SearchQueries = 1,
+                SearchHttpRequests = response.HttpRequests,
+                SearchResults = response.Results != null ? response.Results.Count : 0
+            }, CancellationToken.None).GetAwaiter().GetResult();
+        }
 
         private void RecordUsage(UsageInfo usage)
         {

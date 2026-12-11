@@ -57,6 +57,9 @@ namespace Yanshuai.Messages.Core
         [JsonProperty("requestId")] public string RequestId { get; set; } = "";
         /// <summary>chat / subagent / assistant（标题、建议、压缩、记忆等副手请求）。</summary>
         [JsonProperty("purpose")] public string Purpose { get; set; } = "chat";
+        [JsonProperty("searchQueries")] public int SearchQueries { get; set; }
+        [JsonProperty("searchHttpRequests")] public int SearchHttpRequests { get; set; }
+        [JsonProperty("searchResults")] public int SearchResults { get; set; }
 
         /// <summary>是否流式。</summary>
         [JsonProperty("stream")] public bool Stream { get; set; }
@@ -73,6 +76,9 @@ namespace Yanshuai.Messages.Core
         public int ModelCalls { get; set; }
         public int ToolCalls { get; set; }
         public int AssistantCalls { get; set; }
+        public int SearchQueries { get; set; }
+        public int SearchHttpRequests { get; set; }
+        public int SearchResults { get; set; }
         public int EstimatedTurns { get; set; }
         public int FailedTurns { get; set; }
         public int SavedTokens { get; set; }
@@ -196,6 +202,9 @@ namespace Yanshuai.Messages.Core
                     summary.OutputTokens += entry.OutputTokens;
                     summary.CachedTokens += entry.CachedTokens;
                     summary.ModelCalls += entry.ModelCalls;
+                    summary.SearchQueries += entry.SearchQueries;
+                    summary.SearchHttpRequests += entry.SearchHttpRequests;
+                    summary.SearchResults += entry.SearchResults;
                     if (entry.Purpose == "assistant") summary.AssistantCalls += entry.ModelCalls;
                     if (entry.Estimated) summary.EstimatedTurns++;
                     continue;
@@ -206,6 +215,9 @@ namespace Yanshuai.Messages.Core
                 summary.TotalDurationMs += entry.DurationMs;
                 summary.ModelCalls += entry.ModelCalls;
                 summary.ToolCalls += entry.ToolCalls;
+                summary.SearchQueries += entry.SearchQueries;
+                summary.SearchHttpRequests += entry.SearchHttpRequests;
+                summary.SearchResults += entry.SearchResults;
                 summary.SavedTokens += entry.SavedTokens;
                 if (entry.Estimated) summary.EstimatedTurns++;
                 if (!string.IsNullOrEmpty(entry.Error)) summary.FailedTurns++;
@@ -247,6 +259,9 @@ namespace Yanshuai.Messages.Core
               .Append(summary.ToolCalls).Append(" 次\n");
             if (summary.AssistantCalls > 0)
                 sb.Append("副手调用：").Append(summary.AssistantCalls).Append(" 次\n");
+            if (summary.SearchQueries > 0)
+                sb.Append("联网搜索：").Append(summary.SearchQueries).Append(" 次，HTTP ")
+                  .Append(summary.SearchHttpRequests).Append(" 次，结果 ").Append(summary.SearchResults).Append(" 条\n");
             sb.Append("总耗时：").Append(summary.TotalSeconds).Append(" 秒\n");
 
             if (summary.EstimatedTurns > 0)

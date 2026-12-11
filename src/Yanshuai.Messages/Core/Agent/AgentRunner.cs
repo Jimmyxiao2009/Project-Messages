@@ -74,6 +74,7 @@ namespace Yanshuai.Messages.Core
         public int MaxTotalTokens { get; set; }
         public UsageInfo SubagentUsage { get; } = new UsageInfo();
         public List<UsageInfo> UsageRecords { get; } = new List<UsageInfo>();
+        public List<SearchCallRecord> SearchRecords { get; } = new List<SearchCallRecord>();
         public Action<UsageInfo> UsageReporter { get; set; }
 
         public AgentRunRequest()
@@ -103,6 +104,7 @@ namespace Yanshuai.Messages.Core
         public UsageInfo TokenEstimate { get; set; }
         /// <summary>每次模型调用的用量明细；媒体/ Embedding 等非模型请求由各自上报器补充。</summary>
         public List<UsageInfo> UsageRecords { get; } = new List<UsageInfo>();
+        public List<SearchCallRecord> SearchRecords { get; } = new List<SearchCallRecord>();
         /// <summary>本轮新增的消息条数，供调用方判断要不要保存。</summary>
         public int AppendedMessages { get; set; }
 
@@ -158,6 +160,8 @@ namespace Yanshuai.Messages.Core
                     ? await RunToolLoopAsync(request, ct).ConfigureAwait(false)
                     : await RunStreamingAsync(request, ct).ConfigureAwait(false);
                 AddUsage(outcome.Usage, outcome.TokenEstimate);
+                foreach (var record in request.SearchRecords)
+                    if (!outcome.SearchRecords.Contains(record)) outcome.SearchRecords.Add(record);
                 return outcome;
             }
             catch (OperationCanceledException)
@@ -394,9 +398,15 @@ namespace Yanshuai.Messages.Core
                     "正在执行 " + response.ToolCalls.Count.ToString(CultureInfo.InvariantCulture) + " 个工具");
 
                 result.ToolCalls += response.ToolCalls.Count;
+                Action<SearchCallRecord> parentSearch = request.Tools != null ? request.Tools.ReportSearch : null;
                 if (request.Tools != null)
                 {
                     request.Tools.ReportSubagentUsage = delegate (UsageInfo usage) { AddUsage(request.SubagentUsage, usage); };
+                    request.Tools.ReportSearch = delegate (SearchCallRecord record)
+                    {
+                        if (record != null) request.SearchRecords.Add(record);
+                        parentSearch?.Invoke(record);
+                    };
                     request.Tools.ReportUsageRecord = delegate (UsageInfo usage)
                     {
                         if (usage == null) return;
