@@ -12,6 +12,25 @@ namespace Yanshuai.Messages.Ui.Pages
         {
             Title("Python 模块", "工具与扩展");
             Text("导入纯 Python wheel。依赖包也可以逐个导入，原生扩展需要适配当前 ARM32 Python 运行时。", true);
+            var runtime = S.ScriptRuntime;
+            var status = runtime.GetStatus();
+            Text(runtime.Name + " · " + runtime.Version, true);
+            Text(status.Initialized ? "运行时已初始化" : status.InitializationFailed ? "运行时初始化失败" : "运行时尚未初始化", true);
+            if (!string.IsNullOrEmpty(runtime.LastError)) Text("最近错误：" + runtime.LastError, true);
+            if (status.CompletedRuns > 0)
+                Text("已完成 " + status.CompletedRuns + " 次 · 最近退出码 " + status.LastExitCode + " · " + status.LastDurationMs + " ms" + (status.LastTimedOut ? " · 超时" : ""), true);
+            Command("运行自检", Symbol.Refresh, async delegate {
+                RequireIdle();
+                var result = await runtime.RunAsync(new ScriptRequest
+                {
+                    Source = "import sys\nprint(sys.version)\nprint('python-ok')",
+                    TimeoutSeconds = 10,
+                    MaxOutputChars = 4000
+                }, Lifetime.Token);
+                Section("自检输出");
+                Text(result.Ok ? result.StdOut : result.StdErr, true);
+                Text("退出码 " + result.ExitCode + " · " + result.DurationMs + " ms" + (result.TimedOut ? " · 超时" : ""), true);
+            }, true);
             var store = new PythonWheelStore(S.Files);
             Command("导入 wheel", Symbol.Import, async delegate
             {

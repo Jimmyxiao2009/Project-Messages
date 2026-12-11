@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Threading;
 using Yanshuai.Messages.Core;
 
 namespace Yanshuai.Messages.Tests
@@ -82,6 +83,24 @@ namespace Yanshuai.Messages.Tests
                         NativeLibraryInspector.Inspect(path, NativeHostArchitecture.Arm32).Status, "缺文件单独分类");
                 }
                 finally { if (File.Exists(path)) File.Delete(path); }
+            });
+
+            Runner.Add("Python 运行时", "运行时状态快照记录成功失败与耗时且不含源码", delegate
+            {
+                var runtime = new StubScriptRuntime();
+                var initial = runtime.GetStatus();
+                Check.False(initial.CompletedRuns > 0, "初始无运行记录");
+                var ok = runtime.RunAsync(new ScriptRequest { Source = "#stub:echo=hello", TimeoutSeconds = 1 }, CancellationToken.None).GetAwaiter().GetResult();
+                Check.True(ok.Ok, "桩运行成功");
+                var status = runtime.GetStatus();
+                Check.True(status.Initialized, "已初始化");
+                Check.EqualInt(1, status.CompletedRuns, "完成次数");
+                Check.Equal("0", status.LastExitCode, "退出码");
+                Check.Equal("", status.LastError, "成功无错误");
+                runtime.RunAsync(new ScriptRequest { Source = "#stub:error", TimeoutSeconds = 1 }, CancellationToken.None).GetAwaiter().GetResult();
+                status = runtime.GetStatus();
+                Check.EqualInt(2, status.CompletedRuns, "失败也计数");
+                Check.Contains(status.LastError, "ZeroDivisionError", "保留错误摘要");
             });
 
             Runner.Add("Python 运行时", "共享载荷校验拒绝缺失目录与错误 ABI", delegate

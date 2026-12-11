@@ -69,6 +69,7 @@ namespace Yanshuai.Messages.Platform
         private volatile bool _wedged;              // 上一次执行超时 → 引擎线程回不来了
         private bool _disposed;
         private int _runs;
+        private ScriptRuntimeStatus _lastStatus = new ScriptRuntimeStatus();
 
         private string _runtimeRoot;
         private string _localSite;
@@ -121,6 +122,23 @@ namespace Yanshuai.Messages.Platform
                 lock (_gate)
                     return !string.IsNullOrEmpty(_initError) ? _initError : _runtimeInspectionError;
             }
+        }
+
+        public ScriptRuntimeStatus GetStatus()
+        {
+            lock (_gate)
+                return new ScriptRuntimeStatus
+                {
+                    Initialized = _initialized,
+                    InitializationFailed = _initFailed,
+                    Busy = _wedged,
+                    CompletedRuns = _runs,
+                    LastExitCode = _lastStatus.LastExitCode,
+                    LastError = !string.IsNullOrEmpty(_initError) ? _initError : _lastStatus.LastError,
+                    LastDurationMs = _lastStatus.LastDurationMs,
+                    LastTimedOut = _lastStatus.LastTimedOut,
+                    LastRunAtUtc = _lastStatus.LastRunAtUtc
+                };
         }
 
         /// <summary>脚本文件根目录（用于把相对路径转成绝对路径给 Python）。</summary>
@@ -393,6 +411,12 @@ namespace Yanshuai.Messages.Platform
                     {
                         _initFailed = true;
                         _initError = ReadLastError();
+                        _lastStatus = new ScriptRuntimeStatus
+                        {
+                            InitializationFailed = true,
+                            LastError = _initError,
+                            LastRunAtUtc = DateTimeOffset.UtcNow
+                        };
                     }
                     _log.Log(LogLevel.Error, "python", "初始化失败：" + _initError);
 
@@ -416,6 +440,7 @@ namespace Yanshuai.Messages.Platform
             {
                 _initialized = true;
                 _initError = "";
+                _lastStatus = new ScriptRuntimeStatus { Initialized = true };
             }
             return true;
         }
@@ -491,6 +516,20 @@ namespace Yanshuai.Messages.Platform
             }
 
             _runs++;
+            lock (_gate)
+            {
+                _lastStatus = new ScriptRuntimeStatus
+                {
+                    Initialized = _initialized,
+                    InitializationFailed = _initFailed,
+                    CompletedRuns = _runs,
+                    LastExitCode = result.ExitCode.ToString(CultureInfo.InvariantCulture),
+                    LastError = result.Ok ? "" : result.StdErr,
+                    LastDurationMs = (int)result.DurationMs,
+                    LastTimedOut = result.TimedOut,
+                    LastRunAtUtc = DateTimeOffset.UtcNow
+                };
+            }
             return result;
         }
 

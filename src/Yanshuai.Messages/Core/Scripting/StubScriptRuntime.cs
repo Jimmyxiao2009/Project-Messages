@@ -26,6 +26,7 @@ namespace Yanshuai.Messages.Core
     public sealed class StubScriptRuntime : IScriptRuntime
     {
         private readonly IScriptHostBridge _bridge;
+        private ScriptRuntimeStatus _status = new ScriptRuntimeStatus();
 
         public StubScriptRuntime() : this(NoScriptHostBridge.Instance) { }
 
@@ -39,7 +40,51 @@ namespace Yanshuai.Messages.Core
         public bool IsAvailable { get { return true; } }
         public string Version { get { return "桩运行时（不执行真实 Python）"; } }
 
+        public ScriptRuntimeStatus GetStatus()
+        {
+            lock (_status) return new ScriptRuntimeStatus
+            {
+                Initialized = _status.Initialized,
+                InitializationFailed = _status.InitializationFailed,
+                Busy = _status.Busy,
+                CompletedRuns = _status.CompletedRuns,
+                LastExitCode = _status.LastExitCode,
+                LastError = _status.LastError,
+                LastDurationMs = _status.LastDurationMs,
+                LastTimedOut = _status.LastTimedOut,
+                LastRunAtUtc = _status.LastRunAtUtc
+            };
+        }
+
         public async Task<ScriptResult> RunAsync(ScriptRequest request, CancellationToken ct)
+        {
+            var stopwatch = Stopwatch.StartNew();
+            var result = new ScriptResult();
+            lock (_status) { _status.Busy = true; _status.Initialized = true; }
+            ScriptResult coreResult = null;
+            try
+            {
+                coreResult = await RunCoreAsync(request, ct).ConfigureAwait(false);
+                result = coreResult;
+                return result;
+            }
+            finally
+            {
+                if (coreResult != null) result = coreResult;
+                lock (_status)
+                {
+                    _status.Busy = false;
+                    _status.CompletedRuns++;
+                    _status.LastExitCode = result.ExitCode.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                    _status.LastError = result.Ok ? "" : result.StdErr;
+                    _status.LastDurationMs = (int)stopwatch.ElapsedMilliseconds;
+                    _status.LastTimedOut = result.TimedOut;
+                    _status.LastRunAtUtc = DateTimeOffset.UtcNow;
+                }
+            }
+        }
+
+        private async Task<ScriptResult> RunCoreAsync(ScriptRequest request, CancellationToken ct)
         {
             var stopwatch = Stopwatch.StartNew();
             var result = new ScriptResult();

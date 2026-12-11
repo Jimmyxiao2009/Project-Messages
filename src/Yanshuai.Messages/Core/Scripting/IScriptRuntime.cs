@@ -89,6 +89,19 @@ namespace Yanshuai.Messages.Core
         }
     }
 
+    public sealed class ScriptRuntimeStatus
+    {
+        public bool Initialized { get; set; }
+        public bool InitializationFailed { get; set; }
+        public bool Busy { get; set; }
+        public int CompletedRuns { get; set; }
+        public string LastExitCode { get; set; } = "";
+        public string LastError { get; set; } = "";
+        public int LastDurationMs { get; set; }
+        public bool LastTimedOut { get; set; }
+        public DateTimeOffset LastRunAtUtc { get; set; }
+    }
+
     public interface IScriptRuntime
     {
         /// <summary>实现名，用于在界面上区分真假运行时。</summary>
@@ -103,6 +116,9 @@ namespace Yanshuai.Messages.Core
         string Version { get; }
 
         Task<ScriptResult> RunAsync(ScriptRequest request, CancellationToken ct);
+
+        /// <summary>最近一次运行的只读诊断快照；不包含脚本源码。</summary>
+        ScriptRuntimeStatus GetStatus();
     }
 
     /// <summary>宿主桥：脚本可以调用的能力，由宿主实现。</summary>

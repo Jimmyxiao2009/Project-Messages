@@ -337,6 +337,11 @@ namespace Yanshuai.Messages.Tests
                 Last = request;
                 return Task.FromResult(new ScriptResult { Ok = true, StdOut = "ok" });
             }
+
+            public ScriptRuntimeStatus GetStatus()
+            {
+                return new ScriptRuntimeStatus { Initialized = true, CompletedRuns = 1, LastExitCode = "0" };
+            }
         }
     }
 }
