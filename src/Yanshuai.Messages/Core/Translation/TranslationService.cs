@@ -89,19 +89,15 @@ namespace Yanshuai.Messages.Core
 
             var provider = ProviderFactory.Create(api, _http, _log);
 
-            var request = new ChatRequest
-            {
-                Api = api,
-                ApiKey = apiKey,
-                RequestId = "translate-" + Guid.NewGuid().ToString("N"),
-                Temperature = 0.2,
-                Stream = false,
-                Turns = new List<ChatTurn>
-                {
-                    ChatTurn.System(BuildSystemPrompt(targetLanguage)),
-                    ChatTurn.User(text)
-                }
-            };
+            var request = ModelSelection.CreateRequest(api, apiKey, text);
+            request.Api = api;
+            request.RequestId = "translate-" + Guid.NewGuid().ToString("N");
+            request.Temperature = 0.2;
+            request.Stream = false;
+            request.Turns.Clear();
+            request.Turns.Add(ChatTurn.System(BuildSystemPrompt(targetLanguage)));
+            request.Turns.Add(ChatTurn.User(text));
+            request.MaxTokens = Math.Min(request.MaxTokens ?? 1024, 2048);
 
             ChatResult completion;
             try

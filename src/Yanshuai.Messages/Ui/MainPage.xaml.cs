@@ -711,6 +711,7 @@ namespace Yanshuai.Messages.Ui
             var api = _services.Chat.ResolveAssistantApi();
             var key = api != null ? _services.Workspace.GetApiKey(api) : "";
             _services.Workspace.Settings.TranslationLanguage = language;
+            await _services.Workspace.SaveSettingsAsync();
 
             SetRunning(true, "正在翻译");
 

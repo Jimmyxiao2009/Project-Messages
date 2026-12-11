@@ -291,6 +291,19 @@ namespace Yanshuai.Messages.Tests
                 Check.Equal("empty_content", result.ErrorCode, "错误码");
             });
 
+            Runner.Add("翻译", "翻译请求采用模型输出上限并保留请求用量", delegate
+            {
+                var http = new FakeHttpTransport { NextBody = "{\"choices\":[{\"message\":{\"content\":\"你好\"}}],\"usage\":{\"prompt_tokens\":8,\"completion_tokens\":3}}" };
+                var api = new ApiProfile { Model = "gpt-4o-mini", RequiresApiKey = false };
+                api.ModelOverrides["gpt-4o-mini"] = new ModelMetadata { ModelId = "gpt-4o-mini", MaxOutputTokens = 64, Source = MetadataSource.Manual };
+                var result = new TranslationService(http, NullLogger.Instance).TranslateTextAsync("Hello", "zh-CN", api, "", CancellationToken.None).GetAwaiter().GetResult();
+                Check.True(result.Ok, "翻译成功");
+                Check.EqualInt(8, result.Usage.InputTokens, "请求用量返回");
+                Check.Equal("gpt-4o-mini", (string)Newtonsoft.Json.Linq.JObject.Parse(http.Requests[0].Body)["model"], "模型一致");
+                Check.EqualInt(64, (int)Newtonsoft.Json.Linq.JObject.Parse(http.Requests[0].Body)["max_tokens"], "采用模型输出上限");
+                Check.Contains(result.RequestId, "translate-", "请求 ID");
+            });
+
             Runner.Add("翻译", "译文缓存在消息上，原文不被覆盖", delegate
             {
                 var message = new Message { Content = "Hello world" };
