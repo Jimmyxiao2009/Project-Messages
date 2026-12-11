@@ -34,6 +34,7 @@ namespace Yanshuai.Messages
             Platform.StartupTrace.Mark("App ctor: InitializeComponent 完成");
 
             Suspending += OnSuspending;
+            Resuming += OnResuming;
 
             UnhandledException += delegate (object sender, UnhandledExceptionEventArgs e)
             {
@@ -276,21 +277,38 @@ namespace Yanshuai.Messages
             var ignored = SaveAndCompleteAsync(deferral);
         }
 
-        private static async Task SaveAndCompleteAsync(SuspendingDeferral deferral)
+        private void OnResuming(object sender, object e)
+        {
+            var page = _rootFrame != null ? _rootFrame.Content as ISuspendHandler : null;
+            if (page != null) page.ResumeFromSuspend();
+        }
+
+        private async Task SaveAndCompleteAsync(SuspendingDeferral deferral)
         {
             try
             {
+                var page = _rootFrame != null ? _rootFrame.Content as ISuspendHandler : null;
+                if (page != null) await page.PrepareForSuspendAsync().ConfigureAwait(true);
+
                 var services = AppServices.Current;
-                if (services != null && services.Chat != null && services.Chat.Conversation != null &&
-                    services.Chat.Profile != null && !services.Chat.IsDraft)
+                if (services != null && services.Chat != null)
                 {
-                    await services.Workspace.SaveConversationAsync(
-                        services.Chat.ProfileSlug, services.Chat.Conversation);
+                    bool wasRunning = services.Chat.IsRunning;
+                    if (wasRunning) services.Chat.RequestInterrupt();
+                    if (services.Chat.Conversation != null && services.Chat.Profile != null)
+                    {
+                        await services.Workspace.MarkConversationStateAsync(
+                            services.Chat.ProfileSlug, services.Chat.Conversation.Id,
+                            wasRunning || services.Chat.NeedsAttention, false, false, wasRunning).ConfigureAwait(true);
+                        if (!services.Chat.IsDraft)
+                            await services.Workspace.SaveConversationAsync(
+                                services.Chat.ProfileSlug, services.Chat.Conversation).ConfigureAwait(true);
+                    }
                 }
             }
-            catch (Exception)
+            catch (Exception ex)
             {
-                // 挂起时保存失败只能接受
+                Platform.StartupTrace.Fail("Suspend save", ex);
             }
             finally
             {
@@ -303,5 +321,12 @@ namespace Yanshuai.Messages
     public interface IBackHandler
     {
         bool OnBackRequested();
+    }
+
+    /// <summary>挂起前给页面一个取消网络任务、释放临时状态的机会。</summary>
+    public interface ISuspendHandler
+    {
+        Task PrepareForSuspendAsync();
+        void ResumeFromSuspend();
     }
 }

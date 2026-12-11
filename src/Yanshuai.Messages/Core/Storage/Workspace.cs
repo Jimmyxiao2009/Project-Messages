@@ -437,7 +437,7 @@ namespace Yanshuai.Messages.Core
 
         /// <summary>标记会话状态，让列表页能显示"需要你处理/运行中/失败"。</summary>
         public async Task MarkConversationStateAsync(
-            string slug, string conversationId, bool needsAttention, bool running, bool failed)
+            string slug, string conversationId, bool needsAttention, bool running, bool failed, bool interrupted = false)
         {
             var index = await LoadIndexAsync(slug, false).ConfigureAwait(false);
             var entry = index.Find(conversationId);
@@ -446,9 +446,38 @@ namespace Yanshuai.Messages.Core
             entry.NeedsAttention = needsAttention;
             entry.Running = running;
             entry.Failed = failed;
+            entry.Interrupted = interrupted;
 
             await WriteIndexAsync(slug, index).ConfigureAwait(false);
             TouchData();
+        }
+
+        /// <summary>
+        /// 启动时修复上次进程被挂起/终止后残留的 Running 标记。
+        /// 不把中断伪装成失败，也不自动重发可能产生副作用的请求。
+        /// </summary>
+        public async Task<int> RepairInterruptedRunsAsync(CancellationToken ct)
+        {
+            int repaired = 0;
+            foreach (var profile in _profiles)
+            {
+                ct.ThrowIfCancellationRequested();
+                var index = await LoadIndexAsync(profile.Slug, false).ConfigureAwait(false);
+                bool changed = false;
+                foreach (var entry in index.Entries)
+                {
+                    if (!entry.Running) continue;
+                    entry.Running = false;
+                    entry.Failed = false;
+                    entry.Interrupted = true;
+                    entry.NeedsAttention = true;
+                    changed = true;
+                    repaired++;
+                }
+                if (changed) await WriteIndexAsync(profile.Slug, index).ConfigureAwait(false);
+            }
+            if (repaired > 0) TouchData();
+            return repaired;
         }
 
         // ═════════════════════════════════════════════════════════════════

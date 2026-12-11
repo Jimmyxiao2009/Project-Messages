@@ -574,6 +574,7 @@ namespace Yanshuai.Messages.Core
         [JsonProperty("needsAttention")] public bool NeedsAttention { get; set; }
         [JsonProperty("running")] public bool Running { get; set; }
         [JsonProperty("failed")] public bool Failed { get; set; }
+        [JsonProperty("interrupted")] public bool Interrupted { get; set; }
     }
 
     public sealed class ConversationIndex
@@ -612,6 +613,7 @@ namespace Yanshuai.Messages.Core
             existing.NeedsAttention = entry.NeedsAttention;
             existing.Running = entry.Running;
             existing.Failed = entry.Failed;
+            existing.Interrupted = entry.Interrupted;
         }
 
         public bool Remove(string id)

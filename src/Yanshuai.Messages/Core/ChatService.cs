@@ -134,6 +134,25 @@ namespace Yanshuai.Messages.Core
         /// <summary>会话是否处于"用户需要处理"的状态（列表上用）。</summary>
         public bool NeedsAttention { get; set; }
 
+        private bool _interrupted;
+        public bool IsRunning
+        {
+            get
+            {
+                return State == RunState.Thinking || State == RunState.ToolRunning
+                    || State == RunState.WaitingApproval || State == RunState.Stopping;
+            }
+        }
+
+        /// <summary>应用挂起时调用：保留中断状态，但不自动重发请求。</summary>
+        public void RequestInterrupt()
+        {
+            if (!IsRunning) return;
+            _interrupted = true;
+            NeedsAttention = true;
+            State = RunState.Stopping;
+        }
+
         // ═════════════════════════════════════════════════════════════════
         // 打开档案与会话
         // ═════════════════════════════════════════════════════════════════
@@ -257,6 +276,8 @@ namespace Yanshuai.Messages.Core
             var apiKey = _workspace.GetApiKey(Api);
             if (Api.RequiresApiKey && string.IsNullOrEmpty(apiKey)) return FailLocal(result, "这个 Provider 还没有填密钥。");
             if (string.IsNullOrWhiteSpace(effectiveApi.Model)) return FailLocal(result, "请先获取模型列表并选择一个模型。");
+            _interrupted = false;
+            NeedsAttention = false;
             if (attachments != null && effectiveApi.ResolveMetadata(effectiveApi.Model).Vision == false)
                 foreach (var attachment in attachments) if (attachment.IsImage) return FailLocal(result, "当前模型不支持图片，请切换到支持图片的模型。");
 
@@ -424,7 +445,7 @@ namespace Yanshuai.Messages.Core
 
             await _workspace.SaveConversationAsync(Profile.Slug, Conversation).ConfigureAwait(false);
             await _workspace.MarkConversationStateAsync(Profile.Slug, Conversation.Id, NeedsAttention, false,
-                result.Outcome == AgentOutcome.Failed).ConfigureAwait(false);
+                result.Outcome == AgentOutcome.Failed, _interrupted).ConfigureAwait(false);
 
             // 5.5) 用量日志。写失败不能影响对话本身，所以 TokenTechLog 内部自己吞异常。
             await RecordTechLogAsync(result, startedAt, effectiveApi, compressed, savedTokens, CancellationToken.None).ConfigureAwait(false);

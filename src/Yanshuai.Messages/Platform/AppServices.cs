@@ -56,6 +56,7 @@ namespace Yanshuai.Messages.Platform
 
             services.Workspace = new Workspace(services.Files, services.Secrets, services.Log, services.Clock);
             await services.Workspace.InitializeAsync();
+            await services.Workspace.RepairInterruptedRunsAsync(System.Threading.CancellationToken.None);
             services.Operations = new WorkspaceOperations(services.Workspace, services.Files, services.Log, services.Clock);
 
             services.Embedder = new CloudEmbedder(

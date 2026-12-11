@@ -628,6 +628,39 @@ namespace Yanshuai.Messages.Tests
                 }
             });
 
+            Runner.Add("端到端", "挂起中断保留索引状态且启动修复残留运行标记", delegate
+            {
+                using (var server = new FakeModelServer())
+                {
+                    var env = BuildEnv(server, false, "openai", false);
+                    var started = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                    var http = new CancelableGatedTransport(started);
+                    env.Chat = new ChatService(env.Workspace, env.Store, NullLogger.Instance, SystemClock.Instance,
+                        http, null, null, env.Interaction, ToolRegistry.CreateDefault());
+                    env.Chat.OpenProfileAsync(env.Profile).GetAwaiter().GetResult();
+                    env.Chat.OpenConversationAsync(env.Conversation).GetAwaiter().GetResult();
+                    using (var cts = new CancellationTokenSource())
+                    {
+                        var sending = env.Chat.SendAsync("你好", null, new AgentObserver(), cts.Token);
+                        Check.True(started.Task.Wait(5000), "请求已开始");
+                        env.Chat.RequestInterrupt();
+                        cts.Cancel();
+                        sending.GetAwaiter().GetResult();
+                    }
+                    var entries = env.Workspace.ListConversationsAsync("test", false).GetAwaiter().GetResult();
+                    Check.False(entries[0].Running, "中断后不再显示运行中");
+                    Check.True(entries[0].Interrupted, "保留中断标记");
+                    Check.True(entries[0].NeedsAttention, "提醒用户处理");
+
+                    env.Workspace.MarkConversationStateAsync("test", env.Conversation.Id, false, true, false, false).GetAwaiter().GetResult();
+                    int repaired = env.Workspace.RepairInterruptedRunsAsync(CancellationToken.None).GetAwaiter().GetResult();
+                    Check.EqualInt(1, repaired, "启动修复一条残留运行记录");
+                    entries = env.Workspace.ListConversationsAsync("test", false).GetAwaiter().GetResult();
+                    Check.False(entries[0].Running, "残留运行标记被清理");
+                    Check.True(entries[0].Interrupted, "残留运行标记转为中断");
+                }
+            });
+
             Runner.Add("端到端", "会话标题用首句，且索引随之更新", delegate
             {
                 using (var server = new FakeModelServer())
@@ -659,6 +692,22 @@ namespace Yanshuai.Messages.Tests
             {
                 _started.TrySetResult(true);
                 await _release.Task.ConfigureAwait(false);
+                return new HttpResponseSpec { StatusCode = 200, Body = "{\"choices\":[{\"message\":{\"content\":\"ok\"}}]}" };
+            }
+            public Task StreamLinesAsync(HttpRequestSpec request, Func<string, bool> onLine, CancellationToken ct)
+            {
+                throw new NotSupportedException();
+            }
+        }
+
+        private sealed class CancelableGatedTransport : IHttpTransport
+        {
+            private readonly TaskCompletionSource<bool> _started;
+            public CancelableGatedTransport(TaskCompletionSource<bool> started) { _started = started; }
+            public async Task<HttpResponseSpec> SendAsync(HttpRequestSpec request, CancellationToken ct)
+            {
+                _started.TrySetResult(true);
+                await Task.Delay(Timeout.Infinite, ct).ConfigureAwait(false);
                 return new HttpResponseSpec { StatusCode = 200, Body = "{\"choices\":[{\"message\":{\"content\":\"ok\"}}]}" };
             }
             public Task StreamLinesAsync(HttpRequestSpec request, Func<string, bool> onLine, CancellationToken ct)

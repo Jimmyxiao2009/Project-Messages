@@ -34,12 +34,13 @@ namespace Yanshuai.Messages.Ui
         }
 
         // ── 第三行：状态徽标 · 档案名 · 用量 ──
-        private bool HasBadge { get { return Entry.NeedsAttention || Entry.Running || Entry.Failed; } }
+        private bool HasBadge { get { return Entry.NeedsAttention || Entry.Running || Entry.Failed || Entry.Interrupted; } }
 
         public string BadgeText
         {
             get
             {
+                if (Entry.Interrupted) return "已中断";
                 if (Entry.NeedsAttention) return "需要你处理";
                 if (Entry.Running) return "运行中";
                 if (Entry.Failed) return "失败";
@@ -106,6 +107,7 @@ namespace Yanshuai.Messages.Ui
         {
             get
             {
+                if (Entry.Interrupted) return "已中断";
                 if (Entry.NeedsAttention) return "需要你处理";
                 if (Entry.Running) return "运行中";
                 if (Entry.Failed) return "上次失败";

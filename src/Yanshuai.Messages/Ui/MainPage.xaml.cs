@@ -28,12 +28,13 @@ using Yanshuai.Messages.Ui.Pages;
 
 namespace Yanshuai.Messages.Ui
 {
-    public sealed partial class MainPage : Page, IBackHandler
+    public sealed partial class MainPage : Page, IBackHandler, ISuspendHandler
     {
         private AppServices _services;
         private readonly ObservableCollection<RowVm> _rows = new ObservableCollection<RowVm>();
         private CancellationTokenSource _sendCts;
         private bool _sending;
+        private bool _suspending;
         private bool _searchActive;
         private RowVm _streamingRow;
         private readonly StringBuilder _streamingText = new StringBuilder();
@@ -1202,7 +1203,8 @@ namespace Yanshuai.Messages.Ui
                     for (int i = turns.Length - 1; i >= 0; i--)
                         RestoreUnsentTurn(turns[i].Text, turns[i].Attachments);
                 }
-                if (_queuedTurns.Count > 0) { var queued = _queuedTurns.Dequeue(); await RunTurnAsync(queued.Text, queued.Attachments); }
+                if (_suspending) { /* 挂起期间不启动新的网络轮次 */ }
+                else if (_queuedTurns.Count > 0) { var queued = _queuedTurns.Dequeue(); await RunTurnAsync(queued.Text, queued.Attachments); }
                 else if (accepted && !_offline) StartFollowUps();
             }
         }
@@ -1284,6 +1286,37 @@ namespace Yanshuai.Messages.Ui
             SendButton.Content = running ? "\uE710" : "\uE724";
 
             ThemeHelper.ApplyStatusBar(running);
+        }
+
+        public async Task PrepareForSuspendAsync()
+        {
+            _suspending = true;
+            try { if (_followUpCts != null) await CancelFollowUpsAsync().ConfigureAwait(true); }
+            catch (Exception ex) { App.WriteCrashLog("SUSPEND_FOLLOWUP", ex); }
+            var cts = _sendCts;
+            if (cts != null)
+            {
+                try { cts.Cancel(); }
+                catch (Exception ex) { App.WriteCrashLog("SUSPEND_SEND", ex); }
+            }
+        }
+
+        public void ResumeFromSuspend()
+        {
+            if (!_suspending) return;
+            RunOnUi(delegate
+            {
+                _suspending = false;
+                if (_queuedTurns.Count > 0)
+                {
+                    var turns = _queuedTurns.ToArray();
+                    _queuedTurns.Clear();
+                    for (int i = turns.Length - 1; i >= 0; i--)
+                        RestoreUnsentTurn(turns[i].Text, turns[i].Attachments);
+                }
+                SetRunning(false, "");
+                var ignored = RefreshConversationsAsync();
+            });
         }
 
         private void Stop_Click(object sender, RoutedEventArgs e)
