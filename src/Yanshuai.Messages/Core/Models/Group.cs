@@ -80,6 +80,12 @@ namespace Yanshuai.Messages.Core
         public bool HasSpeaker { get { return Speakers.Count > 0; } }
     }
 
+    public sealed class GroupSpeakerPrefix
+    {
+        public GroupMember Member { get; set; }
+        public string Content { get; set; } = "";
+    }
+
     public static class GroupChat
     {
         /// <summary>只保留启用的成员，并按 Order 排好。</summary>
@@ -199,6 +205,44 @@ namespace Yanshuai.Messages.Core
         {
             if (member == null) return "";
             return string.IsNullOrWhiteSpace(member.Name) ? "" : member.Name.Trim();
+        }
+
+        public static string SpeakerName(GroupMember member, Func<string, Profile> resolveProfile)
+        {
+            var name = DisplayName(member);
+            if (string.IsNullOrEmpty(name) && member != null && resolveProfile != null)
+            {
+                var profile = resolveProfile(member.ProfileId);
+                if (profile != null) name = profile.Name;
+            }
+            return name ?? "";
+        }
+
+        /// <summary>解析自由模式要求模型输出的「角色名：」前缀；命中已知成员时剥离前缀。</summary>
+        public static GroupSpeakerPrefix ParseSpeakerPrefix(Conversation conversation, string content)
+        {
+            var result = new GroupSpeakerPrefix { Content = content ?? "" };
+            if (string.IsNullOrEmpty(result.Content)) return result;
+            var members = ActiveMembers(conversation);
+            members.Sort(delegate (GroupMember a, GroupMember b)
+            {
+                return DisplayName(b).Length.CompareTo(DisplayName(a).Length);
+            });
+            foreach (var member in members)
+            {
+                var name = DisplayName(member);
+                if (name.Length == 0) continue;
+                if (!result.Content.StartsWith(name, StringComparison.Ordinal)) continue;
+                int index = name.Length;
+                while (index < result.Content.Length && char.IsWhiteSpace(result.Content[index])) index++;
+                if (index >= result.Content.Length || (result.Content[index] != '：' && result.Content[index] != ':')) continue;
+                index++;
+                while (index < result.Content.Length && char.IsWhiteSpace(result.Content[index])) index++;
+                result.Member = member;
+                result.Content = result.Content.Substring(index);
+                return result;
+            }
+            return result;
         }
 
         /// <summary>

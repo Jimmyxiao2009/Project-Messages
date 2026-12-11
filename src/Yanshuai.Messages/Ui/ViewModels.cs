@@ -272,6 +272,15 @@ namespace Yanshuai.Messages.Ui
             }
         }
         public Visibility ModelLabelVisibility { get { return string.IsNullOrEmpty(ModelLabel) ? Visibility.Collapsed : Visibility.Visible; } }
+        public string SenderLabel
+        {
+            get
+            {
+                var source = Row.Source;
+                return source == null ? "" : source.SenderName ?? "";
+            }
+        }
+        public Visibility SenderLabelVisibility { get { return string.IsNullOrEmpty(SenderLabel) ? Visibility.Collapsed : Visibility.Visible; } }
         public Brush UserBrush { get { var color = ThemeHelper.ParseHex(Appearance.UserBubbleColor); return color.A > 0 ? new SolidColorBrush(color) : ConversationVm.Brush("AccentBrush"); } }
         public Brush UserForeground { get { var color = ThemeHelper.ParseHex(Appearance.UserBubbleColor); return color.A > 0 ? new SolidColorBrush(ThemeHelper.ContrastForeground(color)) : ConversationVm.Brush("OnAccentBrush"); } }
         public Brush AiBrush { get { var color = ThemeHelper.ParseHex(Appearance.AiBubbleColor); return color.A > 0 ? new SolidColorBrush(color) : new SolidColorBrush(Windows.UI.Colors.Transparent); } }

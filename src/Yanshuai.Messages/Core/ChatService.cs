@@ -380,6 +380,9 @@ namespace Yanshuai.Messages.Core
 
             // 4) 组上下文（传这一轮的请求副本，别传存储档案 —— 见方法上的说明）
             var promptContext = await BuildPromptContextAsync(userMessage, ct, effectiveApi).ConfigureAwait(false);
+            var groupDecision = GroupChat.IsGroup(Conversation)
+                ? GroupChat.DecideSpeakers(Conversation, text, CountCompletedAssistantTurns())
+                : null;
 
             var toolContext = BuildToolContext(promptContext, 0);
             toolContext.ReportSearch = RecordSearch;
@@ -459,6 +462,7 @@ namespace Yanshuai.Messages.Core
             Conversation.TotalInputTokens += result.Usage.InputTokens;
             Conversation.TotalOutputTokens += result.Usage.OutputTokens;
             Conversation.LastUsage = result.Usage;
+            ApplyGroupSender(result, groupDecision);
 
             await _workspace.SaveConversationAsync(Profile.Slug, Conversation).ConfigureAwait(false);
             await _workspace.MarkConversationStateAsync(Profile.Slug, Conversation.Id, NeedsAttention, false,
@@ -667,16 +671,53 @@ namespace Yanshuai.Messages.Core
             return PromptAssembler.Build(context);
         }
 
+        private int CountCompletedAssistantTurns()
+        {
+            int count = 0;
+            for (int i = 0; i < Conversation.Messages.Count; i++)
+                if (Conversation.Messages[i].Role == MessageRole.Assistant && Conversation.Messages[i].IsFinal) count++;
+            return count;
+        }
+
+        private void ApplyGroupSender(AgentRunResult result, SpeakerDecision decision)
+        {
+            if (!GroupChat.IsGroup(Conversation) || result == null) return;
+            var message = result.FinalMessage;
+            if (message == null)
+            {
+                for (int i = Conversation.Messages.Count - 1; i >= 0; i--)
+                {
+                    if (Conversation.Messages[i].Role == MessageRole.Assistant && Conversation.Messages[i].IsFinal)
+                    {
+                        message = Conversation.Messages[i];
+                        break;
+                    }
+                }
+            }
+            if (message == null) return;
+            GroupMember sender = decision != null && decision.Speakers.Count == 1 ? decision.Speakers[0] : null;
+            string content = message.Content ?? "";
+            var parsed = GroupChat.ParseSpeakerPrefix(Conversation, content);
+            if (sender == null && parsed.Member != null)
+            {
+                sender = parsed.Member;
+                content = parsed.Content;
+            }
+            else if (sender != null && parsed.Member != null && parsed.Member.ProfileId == sender.ProfileId)
+            {
+                content = parsed.Content;
+            }
+            if (sender == null) return;
+            message.SenderName = GroupChat.SpeakerName(sender, delegate (string id) { return _workspace.FindProfile(id); });
+            message.SenderProfileId = sender.ProfileId;
+            message.Content = content;
+            message.RefreshSearchText();
+        }
+
         private string BuildGroupBlock(string userInput)
         {
             if (!GroupChat.IsGroup(Conversation)) return "";
-            int assistantMessages = 0;
-            for (int i = Conversation.Messages.Count - 1; i >= 0; i--)
-            {
-                if (Conversation.Messages[i].Role == MessageRole.User) break;
-                if (Conversation.Messages[i].Role == MessageRole.Assistant) assistantMessages++;
-            }
-            var decision = GroupChat.DecideSpeakers(Conversation, userInput, assistantMessages);
+            var decision = GroupChat.DecideSpeakers(Conversation, userInput, CountCompletedAssistantTurns());
             return GroupChat.BuildGroupPersonaBlock(Conversation,
                 delegate (string profileId) { return _workspace.FindProfile(profileId); }, decision.Speakers);
         }

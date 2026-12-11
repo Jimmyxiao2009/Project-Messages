@@ -565,6 +565,16 @@ namespace Yanshuai.Messages.Tests
                     Check.True(result.Outcome == AgentOutcome.Completed, "群聊发送完成");
                     Check.Contains(server.BodyAt(0), "第一角色", "首轮指定第一角色");
                     Check.Contains(server.BodyAt(0), "SECOND_PERSONA", "第二角色人设进入群提示词");
+                    Check.Equal("第一角色", result.FinalMessage.SenderName, "首轮发言人结构化保存");
+                    Check.Equal(env.Profile.Id, result.FinalMessage.SenderProfileId, "发言人档案 ID 保存");
+
+                    server.Enqueue(new FakeTurn { Content = "第二角色：这次我来。" });
+                    result = env.Chat.SendAsync("继续", null, new AgentObserver(), CancellationToken.None).GetAwaiter().GetResult();
+                    Check.True(result.Outcome == AgentOutcome.Completed, "第二轮发送完成");
+                    Check.Contains(server.BodyAt(1), "第二角色", "第二轮轮到第二角色");
+                    Check.Equal("第二角色", result.FinalMessage.SenderName, "轮流发言人跨轮推进");
+                    Check.Equal(second.Id, result.FinalMessage.SenderProfileId, "第二轮档案 ID 正确");
+                    Check.Equal("这次我来。", result.FinalMessage.Content, "角色前缀从正文剥离");
                 }
             });
 

@@ -139,6 +139,7 @@
     <!-- ═══ 时间线：最终输出（无气泡，正文） ═══ -->
     <DataTemplate x:Key="OutputRowTemplate">
       <StackPanel Margin="0,0,0,16">
+        <TextBlock Text="{Binding SenderLabel}" Style="{StaticResource StepSub}" Visibility="{Binding SenderLabelVisibility}" Margin="0,0,0,4" />
         <Border Background="{Binding AiBrush}">
           <RichTextBlock ui:MarkdownBlock.Text="{Binding Text}" ui:MarkdownBlock.QuoteColor="{Binding QuoteColor}" ui:MarkdownBlock.BracketColor="{Binding BracketColor}" Foreground="{Binding AiForeground}" FontSize="{Binding FontSize}" LineHeight="{Binding LineHeight}" IsTextSelectionEnabled="True" />
         </Border>

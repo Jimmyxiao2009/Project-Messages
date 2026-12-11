@@ -117,6 +117,12 @@ namespace Yanshuai.Messages.Core
         /// <summary>这条消息当时用的是哪个模型。模型被删/改名后历史仍能正确显示。</summary>
         [JsonProperty("modelName")] public string ModelName { get; set; } = "";
 
+        /// <summary>群聊发言人显示名；单角色会话为空。</summary>
+        [JsonProperty("senderName")] public string SenderName { get; set; } = "";
+
+        /// <summary>群聊发言人档案 ID；用于历史追溯，不随档案改名丢失。</summary>
+        [JsonProperty("senderProfileId")] public string SenderProfileId { get; set; } = "";
+
         /// <summary>搜索正文：会话用户/助手正文与过程文本，忽略二进制附件与私有推理字段。</summary>
         [JsonProperty("searchText")] public string SearchText { get; set; } = "";
 
@@ -681,5 +687,7 @@ namespace Yanshuai.Messages.Core
         public int Index { get; set; }
         public string ModelName { get; set; }
         public string ProviderName { get; set; }
+        public string SenderName { get; set; }
+        public string SenderProfileId { get; set; }
     }
 }

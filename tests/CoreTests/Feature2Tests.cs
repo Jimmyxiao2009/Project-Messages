@@ -466,6 +466,18 @@ namespace Yanshuai.Messages.Tests
                 Check.Contains(block, "角色名：", "要求标注说话人");
             });
 
+            Runner.Add("群聊", "自由模式解析角色前缀并剥离正文", delegate
+            {
+                var conversation = MakeGroupConversation(2);
+                var parsed = GroupChat.ParseSpeakerPrefix(conversation, "乙：你好，我是乙。");
+                Check.True(parsed.Member != null, "命中发言人");
+                Check.Equal("乙", parsed.Member.Name, "角色名正确");
+                Check.Equal("你好，我是乙。", parsed.Content, "前缀从正文剥离");
+                var none = GroupChat.ParseSpeakerPrefix(conversation, "普通回复");
+                Check.True(none.Member == null, "无前缀不误判");
+                Check.Equal("普通回复", none.Content, "正文保持不变");
+            });
+
             Runner.Add("群聊", "禁用成员被排除", delegate
             {
                 var conversation = MakeGroupConversation(3);

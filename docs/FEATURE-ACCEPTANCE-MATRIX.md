@@ -46,3 +46,4 @@
 | AUTO-004 | `CompleteTextAsync` 丢弃所有副手 Usage，标题/建议/翻译/压缩/记忆抽取无法计量 | `ChatService.cs:906-933` | P1 | MOCK VERIFIED | 已增加请求 ID/UsageRecords 与副手 usage 记录；流式/无 usage/主副手汇总测试通过 |
 | AUTO-005 | `AiBubbleColor` 与 `LastSeenCrash` 序列化字段从未被运行时或 UI 读取 | `Profiles.cs` / `GlobalSettings.cs` | P1 | BUILD VERIFIED | 已补 AI 输出底色设置、保存校验、对比前景与崩溃日志已读标记；Core 502/502、ARM 构建与 APPX 校验通过 |
 | AUTO-006 | `Message.ModelName` / `ProviderName` 从未写入，历史模型来源不可见 | `AgentRunner.cs` / `Timeline.cs` | P1 | BUILD VERIFIED | 助手消息追加时写入模型与 Provider 显示名，时间线与输出行展示；端到端断言通过；Core 502/502、ARM 构建与 APPX 校验通过 |
+| AUTO-007 | 群聊轮流指针按“当前轮”计数，新用户消息后始终为 0；发言人只靠提示词前缀，未结构化保存 | `ChatService.BuildGroupBlock` / `Message` / `Timeline` | P1 | BUILD VERIFIED | 改为按已完成最终助手轮次推进，轮流/点名确定性写入 SenderName/SenderProfileId，自由模式解析并剥离「角色名：」前缀；MessageIdRef/时间线/UI 展示发言人标签，旧消息默认空字段兼容；Core 509/509、ARM 构建与 APPX 校验通过 |
