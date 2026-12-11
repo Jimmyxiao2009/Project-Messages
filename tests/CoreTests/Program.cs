@@ -53,6 +53,7 @@ namespace Yanshuai.Messages.Tests
             Feature3Tests.Register();
             Feature4Tests.Register();
             Feature5Tests.Register();
+            ConversationPackageTests.Register();
             Feature6Tests.Register();
             Feature7Tests.Register();
             Feature8Tests.Register();

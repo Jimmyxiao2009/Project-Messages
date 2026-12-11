@@ -10,7 +10,7 @@ GitHub Actions 工作流 .github/workflows/arm-build.yml 在 Tag 推送时运行
 构建与验证
 本地 .NET 10 用于 Core 测试。
 dotnet run --project tests/CoreTests/CoreTests.csproj -c Release
-在 fix/quality-audit-20261211 上复测为 489/489 通过；发布工作流会在每次 Tag 构建前重新运行全部 Core 回归测试。
+在 fix/quality-audit-20261211 上复测为 492/492 通过；发布工作流会在每次 Tag 构建前重新运行全部 Core 回归测试。
 注意：本机若存在环境变量 Version=V3.6.0.0（或 Ice-Version），MSBuild 会把它当项目版本，NuGet 报 MSB4181，真实原因是 obj/project.assets.json 里的 NU1105；运行前在当前进程执行 Remove-Item Env:Version,Env:Ice-Version 即可，不要改系统环境。
 
 UWP 用 .github/workflows/arm-build.yml 在 GitHub Actions 的 windows-2022 上构建。工作流从固定发布取得 PythonTerminal_0.1.0.1_ARM.appx，校验 SHA-256，提取 python-uwp.dll、z.dll 和完整 Lib 目录，再通过 /p:PyUwpRuntimeDir=<目录> 交给 ARM Release 构建。言枢使用自己的清单和签名配置。
@@ -37,6 +37,7 @@ AlterGate 固定发布 https://github.com/MoonlightLabCN/Project-AlterGate/relea
    https://github.com/MoonlightLabCN/Project-AlterGate
 
 其他已确认的功能缺口
+- 2026-12-11 可移植会话附件包（待提交）：新增 ZIP 会话包，导出会话 JSON 与正文/分支附件；导入创建新会话、重映射附件路径，并校验路径穿越、缺失附件与大小上限。数据页新增导出/导入入口。往返字节、分支附件、缺失附件与越界引用测试通过；Core 492/492，ARM Release/.NET Native 构建与 APPX 身份/Python 载荷校验通过。W10M 文件选择器与 SD 卡未验。
 - 2026-12-11 Markdown 结构收尾（提交 `95c7fbb`）：补齐无前导竖线表格、转义/代码内竖线、引用式链接定义与三种引用形式、行尾两空格/反斜杠硬换行；修复围栏代码内独立 `$$` 被误当公式。结构专项 3/3，Core 489/489，ARM Release/.NET Native 构建与 APPX 身份/Python 载荷校验通过。179 屏视觉与真机重排未验。
 - 2026-12-11 Python 执行历史（提交 `e06ae90`）：新增 JSONL 持久化脚本执行历史，记录耗时、退出码、超时、输出截断、stdout/stderr 预览与源码长度，不保存源码；取消也写入诊断记录。Python 页可查看、刷新、清除最近 20 条，自检后自动刷新。Core 486/486，ARM Release/.NET Native 构建与 APPX 身份/Python 载荷校验通过。W10M 真机执行与重启后历史未验。
 - 2026-12-11 全局搜索内存与分页（提交 `af63660`）：WorkspaceSearch 索引只保留会话元数据，查询时一次加载一份正文并支持 offset/limit；GlobalSearchPage 新增“加载更多”，查询使用稳定快照避免失效并发空引用。分页无重复无遗漏、索引不缓存正文、40 次查询/失效并发测试通过；Core 484/484，ARM Release/.NET Native 构建与 APPX 身份/Python 载荷校验通过。W10M 搜索耗时与内存仍未实测。

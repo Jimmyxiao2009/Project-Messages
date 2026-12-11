@@ -215,6 +215,22 @@ namespace Yanshuai.Messages.Ui.Pages
             Link<ImportPage>("导入角色卡", "PNG / JSON / 链接");
             Link<MigrationPage>("迁移旧版数据", "AppData JSON，导入前预览");
             Link<BackupPage>("完整备份与恢复", "ZIP 工作区");
+            Row("导入会话附件包", "ZIP：会话 JSON 与附件，安全校验后导入当前档案", async delegate {
+                RequireIdle();
+                if (Context.Profile == null) throw new InvalidOperationException("请先选择一个档案。");
+                var picker = new FileOpenPicker { SuggestedStartLocation = PickerLocationId.DocumentsLibrary };
+                picker.FileTypeFilter.Add(".zip");
+                var file = await picker.PickSingleFileAsync();
+                if (file == null) return;
+                if (!await Confirm("导入会话附件包？", "将创建一条新会话，不覆盖现有会话。", "导入")) return;
+                var service = new ConversationPackageService(W, S.Files, S.Log, S.Clock);
+                ConversationPackageImportResult result;
+                using (var stream = await file.OpenStreamForReadAsync())
+                    result = await service.ImportAsync(stream, Context.Profile, Lifetime.Token);
+                if (!result.Ok) throw new InvalidOperationException(result.Error);
+                await W.ReloadAsync();
+                Status.Text = "已导入会话和 " + result.AttachmentCount + " 个附件。";
+            });
             if (Context.Profile != null) Row("导出档案", "SillyTavern 角色卡 JSON", async delegate {
                 await ExportAsync(Context.Profile.Name + ".json", CardImporter.ExportJson(Context.Profile), ".json");
             });
@@ -226,6 +242,26 @@ namespace Yanshuai.Messages.Ui.Pages
                     var text = new StringBuilder("# " + Context.Conversation.Title + "\n\n");
                     foreach (var message in Context.Conversation.Messages) text.Append("## ").Append(message.Role).Append("\n\n").Append(message.Content).Append("\n\n");
                     await ExportAsync(Context.Conversation.Title + ".md", text.ToString(), ".md");
+                });
+                Row("导出会话附件包", "ZIP：会话 JSON 与附件，可跨设备导入", async delegate {
+                    RequireIdle();
+                    var picker = new FileSavePicker
+                    {
+                        SuggestedStartLocation = PickerLocationId.DocumentsLibrary,
+                        SuggestedFileName = "会话附件包-" + DateTime.Now.ToString("yyyyMMdd-HHmmss")
+                    };
+                    picker.FileTypeChoices.Add("言枢会话附件包", new[] { ".zip" });
+                    var file = await picker.PickSaveFileAsync();
+                    if (file == null) return;
+                    var service = new ConversationPackageService(W, S.Files, S.Log, S.Clock);
+                    ConversationPackageExportResult result;
+                    using (var stream = await file.OpenStreamForWriteAsync())
+                    {
+                        stream.SetLength(0);
+                        result = await service.ExportAsync(stream, Context.Profile, Context.Conversation, Lifetime.Token);
+                    }
+                    if (!result.Ok) throw new InvalidOperationException(result.Error);
+                    Status.Text = "已导出 " + result.FileCount + " 个文件，含 " + result.AttachmentCount + " 个附件。";
                 });
             }
             return Task.CompletedTask;
