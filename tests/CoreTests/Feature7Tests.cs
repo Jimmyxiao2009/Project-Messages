@@ -304,6 +304,18 @@ namespace Yanshuai.Messages.Tests
                 Check.Contains(result.RequestId, "translate-", "请求 ID");
             });
 
+            Runner.Add("翻译", "译文校验失败仍保留请求级计量", delegate
+            {
+                var http = new FakeHttpTransport { NextBody = "{\"choices\":[{\"message\":{\"content\":\"译文 ```\\ncode\\n```\"}}],\"usage\":{\"prompt_tokens\":8,\"completion_tokens\":3}}" };
+                var api = new ApiProfile { Model = "gpt-4o-mini", RequiresApiKey = false };
+                var result = new TranslationService(http, NullLogger.Instance).TranslateTextAsync("Hello", "zh-CN", api, "", CancellationToken.None).GetAwaiter().GetResult();
+                Check.False(result.Ok, "代码块变化被拒绝");
+                Check.Equal("code_mismatch", result.ErrorCode, "错误码");
+                Check.Contains(result.RequestId, "translate-", "失败也保留请求 ID");
+                Check.EqualInt(8, result.Usage.InputTokens, "失败也保留输入用量");
+                Check.EqualInt(3, result.Usage.OutputTokens, "失败也保留输出用量");
+            });
+
             Runner.Add("翻译", "译文缓存在消息上，原文不被覆盖", delegate
             {
                 var message = new Message { Content = "Hello world" };

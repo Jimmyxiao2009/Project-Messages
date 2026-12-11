@@ -114,14 +114,30 @@ namespace Yanshuai.Messages.Core
             catch (Exception ex)
             {
                 _log.Log(LogLevel.Warning, "translate", "翻译调用失败：" + ex.GetType().Name);
-                return Fail("network", "翻译请求失败，请检查网络。");
+                return new TranslationResult
+                {
+                    Ok = false,
+                    ErrorCode = "network",
+                    ErrorMessage = "翻译请求失败，请检查网络。",
+                    RequestId = request.RequestId
+                };
             }
 
             if (completion == null || !completion.Ok)
             {
                 var code = completion != null ? completion.ErrorCode : "empty";
                 var msg = completion != null ? completion.ErrorMessage : "模型没有返回内容。";
-                return Fail(string.IsNullOrEmpty(code) ? "failed" : code, msg);
+                return new TranslationResult
+                {
+                    Ok = false,
+                    ErrorCode = string.IsNullOrEmpty(code) ? "failed" : code,
+                    ErrorMessage = msg,
+                    Usage = completion != null ? completion.Usage : null,
+                    RequestId = request.RequestId,
+                    DurationMs = completion != null ? completion.DurationMs : 0,
+                    FirstTokenMs = completion != null ? completion.FirstTokenMs : 0,
+                    HttpRequests = completion != null ? completion.HttpRequests : 0
+                };
             }
 
             var translated = Cleanup(completion.Content);
@@ -130,12 +146,32 @@ namespace Yanshuai.Messages.Core
             if (CodeFence.Matches(text).Count != CodeFence.Matches(translated).Count)
             {
                 _log.Log(LogLevel.Warning, "translate", "译文代码块数量与原文不符，放弃这次翻译结果");
-                return Fail("code_mismatch", "译文改动了代码块，已放弃（避免翻坏代码）。");
+                return new TranslationResult
+                {
+                    Ok = false,
+                    ErrorCode = "code_mismatch",
+                    ErrorMessage = "译文改动了代码块，已放弃（避免翻坏代码）。",
+                    Usage = completion.Usage,
+                    RequestId = request.RequestId,
+                    DurationMs = completion.DurationMs,
+                    FirstTokenMs = completion.FirstTokenMs,
+                    HttpRequests = completion.HttpRequests
+                };
             }
 
             if (string.IsNullOrWhiteSpace(translated))
             {
-                return Fail("empty", "模型返回了空译文。");
+                return new TranslationResult
+                {
+                    Ok = false,
+                    ErrorCode = "empty",
+                    ErrorMessage = "模型返回了空译文。",
+                    Usage = completion.Usage,
+                    RequestId = request.RequestId,
+                    DurationMs = completion.DurationMs,
+                    FirstTokenMs = completion.FirstTokenMs,
+                    HttpRequests = completion.HttpRequests
+                };
             }
 
             return new TranslationResult { Ok = true, Text = translated, Usage = completion.Usage, RequestId = request.RequestId,

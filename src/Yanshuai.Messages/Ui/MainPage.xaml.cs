@@ -687,6 +687,8 @@ namespace Yanshuai.Messages.Ui
             var conversation = _services.Chat.Conversation;
             var profile = _services.Chat.Profile;
             if (conversation == null || profile == null) return;
+            var usageProfileSlug = _services.Chat.ProfileSlug;
+            var usageConversationId = conversation.Id;
 
             Message target = null;
             for (int i = conversation.Messages.Count - 1; i >= 0; i--)
@@ -748,30 +750,31 @@ namespace Yanshuai.Messages.Ui
                 SetRunning(false, "");
             }
 
-            if (!result.Ok)
-            {
-                await ShowSimpleMessageAsync("翻译失败：" + result.ErrorMessage);
-                return;
-            }
-
-            if (result.Usage != null && result.Usage.Total > 0 && !result.FromCache)
-                await _services.TechLog.AppendAsync(_services.Chat.ProfileSlug, conversation.Id, new TechLogEntry
+            if (!result.FromCache && !string.IsNullOrEmpty(result.RequestId) && _services.TechLog != null)
+                await _services.TechLog.AppendAsync(usageProfileSlug, usageConversationId, new TechLogEntry
                 {
                     At = _services.Clock.UtcNow,
                     Turn = 0,
                     Model = api != null ? api.Model : "",
                     Provider = api != null ? api.Provider : "",
-                    InputTokens = result.Usage.InputTokens,
-                    OutputTokens = result.Usage.OutputTokens,
-                    CachedTokens = result.Usage.CachedTokens,
-                    Estimated = result.Usage.Estimated,
+                    InputTokens = result.Usage != null ? result.Usage.InputTokens : 0,
+                    OutputTokens = result.Usage != null ? result.Usage.OutputTokens : 0,
+                    CachedTokens = result.Usage != null ? result.Usage.CachedTokens : 0,
+                    Estimated = result.Usage != null && result.Usage.Estimated,
                     DurationMs = result.DurationMs,
                     FirstTokenMs = result.FirstTokenMs,
                     HttpRequests = result.HttpRequests,
-                    ModelCalls = 1,
+                    ModelCalls = result.HttpRequests > 0 ? 1 : 0,
                     RequestId = result.RequestId,
-                    Purpose = "translation"
+                    Purpose = "translation",
+                    Error = result.ErrorCode ?? ""
                 }, CancellationToken.None);
+
+            if (!result.Ok)
+            {
+                await ShowSimpleMessageAsync("翻译失败：" + result.ErrorMessage);
+                return;
+            }
 
             await _services.Workspace.SaveConversationAsync(_services.Chat.ProfileSlug, conversation);
 
