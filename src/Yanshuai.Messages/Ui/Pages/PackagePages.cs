@@ -12,6 +12,7 @@ namespace Yanshuai.Messages.Ui.Pages
         protected override async Task BuildAsync()
         {
             Title("Python 模块", "工具与扩展");
+            Link<PythonConsolePage>("Python 控制台", "运行脚本、查看输出与停止");
             Text("导入纯 Python wheel。依赖包也可以逐个导入，原生扩展需要适配当前 ARM32 Python 运行时。", true);
             var runtime = S.ScriptRuntime;
             var status = runtime.GetStatus();

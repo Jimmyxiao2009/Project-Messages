@@ -103,6 +103,19 @@ namespace Yanshuai.Messages.Tests
                 Check.Contains(status.LastError, "ZeroDivisionError", "保留错误摘要");
             });
 
+            Runner.Add("Python 运行时", "控制台遵守脚本开关与权限档位", delegate
+            {
+                var profile = new Profile { Tools = new ToolOptions { ScriptEnabled = true } };
+                Check.Equal(PythonConsoleAccess.Denied, PythonConsolePolicy.Evaluate(profile, null, ToolPermissionLevel.ViewOnly), "只读拒绝执行");
+                Check.Equal(PythonConsoleAccess.ApprovalRequired, PythonConsolePolicy.Evaluate(profile, null, ToolPermissionLevel.WorkspaceWrite), "工作区修改逐次确认");
+                Check.Equal(PythonConsoleAccess.Allowed, PythonConsolePolicy.Evaluate(profile, null, ToolPermissionLevel.FullAccess), "完全访问放行");
+                profile.Tools.ScriptEnabled = false;
+                Check.Equal(PythonConsoleAccess.Denied, PythonConsolePolicy.Evaluate(profile, null, ToolPermissionLevel.FullAccess), "档案关闭脚本拒绝");
+                profile.Tools.ScriptEnabled = true;
+                var conversation = new Conversation { ScriptEnabledOverride = false };
+                Check.Equal(PythonConsoleAccess.Denied, PythonConsolePolicy.Evaluate(profile, conversation, ToolPermissionLevel.FullAccess), "会话关闭覆盖档案");
+            });
+
             Runner.Add("Python 运行时", "共享载荷校验拒绝缺失目录与错误 ABI", delegate
             {
                 string root = Path.Combine(Path.GetTempPath(), "pyuwp-root-" + Guid.NewGuid().ToString("N"));
