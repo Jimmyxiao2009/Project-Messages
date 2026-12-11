@@ -141,15 +141,33 @@ namespace Yanshuai.Messages.Tests
                 var source = workspace.CreateProfileAsync("source", null).GetAwaiter().GetResult();
                 var target = workspace.CreateProfileAsync("target", null).GetAwaiter().GetResult();
                 var conversation = workspace.CreateConversation(source, "move");
+                var attachmentPath = WorkspaceLayout.AttachmentsDir(source.Slug) + "/keep.bin";
+                store.WriteBytesAsync(attachmentPath, new byte[] { 9, 8, 7 }).GetAwaiter().GetResult();
+                conversation.Messages.Add(new Message { Attachments = new List<Attachment> { new Attachment { Path = attachmentPath } } });
                 workspace.SaveConversationAsync(source.Slug, conversation).GetAwaiter().GetResult();
                 var logPath = TokenTechLog.PathFor(source.Slug, conversation.Id);
                 store.WriteTextAsync(logPath, "{\"input\":3}\n").GetAwaiter().GetResult();
                 var operations = new WorkspaceOperations(workspace, store, NullLogger.Instance, SystemClock.Instance);
                 operations.MoveConversationAsync(source, target, conversation).GetAwaiter().GetResult();
+                var movedConversation = workspace.LoadConversationAsync(target.Slug, conversation.Id).GetAwaiter().GetResult();
+                var movedAttachment = movedConversation.Messages[0].Attachments[0].Path;
+                Check.False(store.ExistsAsync(attachmentPath).GetAwaiter().GetResult(), "移动后源附件不残留");
+                Check.True(store.ExistsAsync(movedAttachment).GetAwaiter().GetResult(), "目标附件存在");
                 Check.False(store.ExistsAsync(logPath).GetAwaiter().GetResult(), "旧日志已迁移");
                 Check.True(store.ExistsAsync(TokenTechLog.PathFor(target.Slug, conversation.Id)).GetAwaiter().GetResult(), "目标日志存在");
-                operations.RecycleConversationAsync(target, conversation).GetAwaiter().GetResult();
+                operations.RecycleConversationAsync(target, movedConversation).GetAwaiter().GetResult();
+                var movesBeforeRestore = store.MoveCount;
+                var trash = operations.ListTrashAsync().GetAwaiter().GetResult();
+                var conversationTrash = trash.Find(x => x.Kind == "conversation");
+                Check.True(conversationTrash != null, "会话在回收站");
+                operations.RestoreAsync(conversationTrash).GetAwaiter().GetResult();
+                var restoredConversation = workspace.LoadConversationAsync(target.Slug, conversation.Id).GetAwaiter().GetResult();
+                var restoredAttachment = restoredConversation.Messages[0].Attachments[0].Path;
+                Check.True(store.ExistsAsync(restoredAttachment).GetAwaiter().GetResult(), "回收站恢复保留附件");
+                Check.True(store.MoveCount - movesBeforeRestore - 1 >= 1, "恢复移动会话 JSON 与附件");
                 Check.False(store.ExistsAsync(TokenTechLog.PathFor(target.Slug, conversation.Id)).GetAwaiter().GetResult(), "回收后不残留日志");
+                operations.RecycleConversationAsync(target, restoredConversation).GetAwaiter().GetResult();
+                Check.False(store.ExistsAsync(restoredAttachment).GetAwaiter().GetResult(), "回收后附件不残留");
             });
 
             Runner.Add("用量计量", "孤儿附件扫描覆盖分支且不自动删除", delegate

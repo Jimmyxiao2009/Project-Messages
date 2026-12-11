@@ -71,8 +71,9 @@ namespace Yanshuai.Messages.Core
         public async Task RecycleConversationAsync(Profile profile, Conversation conversation)
         {
             if (profile == null || conversation == null) throw new ArgumentNullException("conversation");
-            await RecycleFileAsync(WorkspaceLayout.ConversationFile(profile.Slug, conversation.Id),
-                conversation.Title, "conversation").ConfigureAwait(false);
+            var conversationPath = WorkspaceLayout.ConversationFile(profile.Slug, conversation.Id);
+            if (!await _store.ExistsAsync(conversationPath).ConfigureAwait(false)) return;
+            await RecycleFileAsync(conversationPath, conversation.Title, "conversation").ConfigureAwait(false);
             // Source has already moved. This removes only the index entry.
             await _workspace.DeleteConversationAsync(profile.Slug, conversation.Id).ConfigureAwait(false);
             await MoveConversationArtifactsAsync(profile.Slug, conversation.Id, null).ConfigureAwait(false);
@@ -117,6 +118,7 @@ namespace Yanshuai.Messages.Core
             await _gate.WaitAsync().ConfigureAwait(false);
             try
             {
+                if (entry.Kind == "conversation-attachments") return;
                 if (entry.Kind == "profile")
                 {
                     if (await _store.ExistsAsync(WorkspaceLayout.ProfileFile(entry.OriginalPath)).ConfigureAwait(false))
@@ -148,11 +150,49 @@ namespace Yanshuai.Messages.Core
                 var first = entry.OriginalPath.Split('/')[0];
                 var owner = _workspace.Profiles.FirstOrDefault(x => x.Slug == first);
                 if (owner == null) throw new InvalidOperationException("所属档案已不存在，请先恢复档案。");
+                if (entry.Kind == "conversation")
+                {
+                    await _store.MoveAsync(entry.StoredPath, entry.OriginalPath).ConfigureAwait(false);
+                    var restored = await JsonStore.TryReadAsync<Conversation>(_store, entry.OriginalPath, _log).ConfigureAwait(false);
+                    if (restored != null)
+                    {
+                        var attachmentsRoot = WorkspaceLayout.AttachmentsDir(first);
+                        var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                        foreach (var message in restored.Messages) CollectAttachmentPaths(paths, attachmentsRoot, message);
+                        foreach (var variants in restored.Variants.Values)
+                            foreach (var message in variants) CollectAttachmentPaths(paths, attachmentsRoot, message);
+                        string conversationId = WorkspaceLayout.FileNameWithoutExtension(entry.OriginalPath);
+                        var trashEntries = await ListTrashAsync().ConfigureAwait(false);
+                        var attachmentEntry = trashEntries.FirstOrDefault(x => x.Kind == "conversation-attachments" && x.OriginalPath == entry.OriginalPath);
+                        if (attachmentEntry != null)
+                        {
+                            foreach (var file in await _store.ListFilesAsync(attachmentEntry.StoredPath, true).ConfigureAwait(false))
+                            {
+                                string relative = file.Substring(attachmentEntry.StoredPath.Length).TrimStart('/');
+                                await _store.MoveAsync(file, WorkspaceLayout.AttachmentsDir(first) + "/" + relative).ConfigureAwait(false);
+                            }
+                        }
+                        else
+                        {
+                            var trashFiles = await _store.ListFilesAsync(WorkspaceLayout.TrashDir, true).ConfigureAwait(false);
+                            foreach (var path in paths)
+                            {
+                                string name = WorkspaceLayout.FileName(path);
+                                string trashed = FindTrashedAttachment(trashFiles, conversationId, name);
+                                if (trashed != null) await _store.MoveAsync(trashed, path).ConfigureAwait(false);
+                            }
+                        }
+                    }
+                    await RebuildIndexAsync(owner).ConfigureAwait(false);
+                    var entries = await ListTrashAsync().ConfigureAwait(false);
+                    entries.RemoveAll(x => x.Id == entry.Id || (x.Kind == "conversation-attachments" && x.OriginalPath == entry.OriginalPath));
+                    await AtomicFile.WriteAsync(_store, TrashIndex, JsonStore.Serialize(entries)).ConfigureAwait(false);
+                    return;
+                }
                 await _store.MoveAsync(entry.StoredPath, entry.OriginalPath).ConfigureAwait(false);
-                if (entry.Kind == "conversation") await RebuildIndexAsync(owner).ConfigureAwait(false);
-                var entries = await ListTrashAsync().ConfigureAwait(false);
-                entries.RemoveAll(x => x.Id == entry.Id);
-                await AtomicFile.WriteAsync(_store, TrashIndex, JsonStore.Serialize(entries)).ConfigureAwait(false);
+                var entriesAfterMove = await ListTrashAsync().ConfigureAwait(false);
+                entriesAfterMove.RemoveAll(x => x.Id == entry.Id);
+                await AtomicFile.WriteAsync(_store, TrashIndex, JsonStore.Serialize(entriesAfterMove)).ConfigureAwait(false);
             }
             finally { _gate.Release(); }
         }
@@ -162,12 +202,34 @@ namespace Yanshuai.Messages.Core
             if (entry == null || !entry.StoredPath.StartsWith("_trash/", StringComparison.Ordinal))
                 throw new ArgumentException("回收路径不正确。");
             ValidatePath(entry.StoredPath);
-            if (entry.Kind == "profile")
-                foreach (var file in await _store.ListFilesAsync(entry.StoredPath, true).ConfigureAwait(false)) await _store.DeleteAsync(file).ConfigureAwait(false);
-            else await _store.DeleteAsync(entry.StoredPath).ConfigureAwait(false);
-            var entries = await ListTrashAsync().ConfigureAwait(false);
-            entries.RemoveAll(x => x.Id == entry.Id);
-            await AtomicFile.WriteAsync(_store, TrashIndex, JsonStore.Serialize(entries)).ConfigureAwait(false);
+            if (entry.Kind == "profile" || entry.Kind == "conversation-attachments")
+            {
+                await _gate.WaitAsync().ConfigureAwait(false);
+                try
+                {
+                    foreach (var file in await _store.ListFilesAsync(entry.StoredPath, true).ConfigureAwait(false)) await _store.DeleteAsync(file).ConfigureAwait(false);
+                    var entries = await ListTrashAsync().ConfigureAwait(false);
+                    entries.RemoveAll(x => x.Id == entry.Id);
+                    await AtomicFile.WriteAsync(_store, TrashIndex, JsonStore.Serialize(entries)).ConfigureAwait(false);
+                }
+                finally { _gate.Release(); }
+                return;
+            }
+            await _gate.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                await _store.DeleteAsync(entry.StoredPath).ConfigureAwait(false);
+                var entries = await ListTrashAsync().ConfigureAwait(false);
+                if (entry.Kind == "conversation")
+                {
+                    foreach (var attachment in entries.Where(x => x.Kind == "conversation-attachments" && x.OriginalPath == entry.OriginalPath))
+                        foreach (var file in await _store.ListFilesAsync(attachment.StoredPath, true).ConfigureAwait(false)) await _store.DeleteAsync(file).ConfigureAwait(false);
+                    entries.RemoveAll(x => x.Kind == "conversation-attachments" && x.OriginalPath == entry.OriginalPath);
+                }
+                entries.RemoveAll(x => x.Id == entry.Id);
+                await AtomicFile.WriteAsync(_store, TrashIndex, JsonStore.Serialize(entries)).ConfigureAwait(false);
+            }
+            finally { _gate.Release(); }
         }
 
         public async Task<int> RebuildIndexAsync(Profile profile)
@@ -229,7 +291,7 @@ namespace Yanshuai.Messages.Core
                     attachment.Path = newPath;
                 }
                 await _workspace.SaveConversationAsync(target.Slug, copy).ConfigureAwait(false);
-                await MoveConversationArtifactsAsync(source.Slug, conversation.Id, target.Slug).ConfigureAwait(false);
+                await MoveConversationArtifactsAsync(source.Slug, conversation.Id, target.Slug, copied.Keys).ConfigureAwait(false);
                 await _workspace.DeleteConversationAsync(source.Slug, conversation.Id).ConfigureAwait(false);
                 conversation.ProfileId = target.Id;
             }
@@ -309,9 +371,24 @@ namespace Yanshuai.Messages.Core
             return deleted;
         }
 
-        private async Task MoveConversationArtifactsAsync(string sourceSlug, string conversationId, string targetSlug)
+        private async Task MoveConversationArtifactsAsync(string sourceSlug, string conversationId, string targetSlug,
+            IEnumerable<string> copiedSourceAttachments = null)
         {
             var sourceLog = sourceSlug + "/conversations/tech/" + conversationId + ".jsonl";
+            var sourceAttachments = WorkspaceLayout.AttachmentsDir(sourceSlug);
+            Conversation sourceConversation = null;
+            if (string.IsNullOrEmpty(targetSlug))
+            {
+                sourceConversation = await JsonStore.TryReadAsync<Conversation>(_store,
+                    WorkspaceLayout.ConversationFile(sourceSlug, conversationId), _log).ConfigureAwait(false);
+                if (sourceConversation == null)
+                {
+                    var trash = await ListTrashAsync().ConfigureAwait(false);
+                    var entry = trash.FirstOrDefault(x => x.Kind == "conversation" && x.OriginalPath == WorkspaceLayout.ConversationFile(sourceSlug, conversationId));
+                    if (entry != null)
+                        sourceConversation = await JsonStore.TryReadAsync<Conversation>(_store, entry.StoredPath, _log).ConfigureAwait(false);
+                }
+            }
             if (await _store.ExistsAsync(sourceLog).ConfigureAwait(false))
             {
                 if (string.IsNullOrEmpty(targetSlug)) await _store.DeleteAsync(sourceLog).ConfigureAwait(false);
@@ -322,6 +399,9 @@ namespace Yanshuai.Messages.Core
                     await _store.MoveAsync(sourceLog, targetLog).ConfigureAwait(false);
                 }
             }
+            if (!string.IsNullOrEmpty(targetSlug))
+                foreach (var sourcePath in copiedSourceAttachments)
+                    if (await _store.ExistsAsync(sourcePath).ConfigureAwait(false)) await _store.DeleteAsync(sourcePath).ConfigureAwait(false);
             var candidates = sourceSlug + "/conversations/candidates/" + conversationId + ".json";
             if (await _store.ExistsAsync(candidates).ConfigureAwait(false))
             {
@@ -332,6 +412,76 @@ namespace Yanshuai.Messages.Core
                     await _store.EnsureDirectoryAsync(WorkspaceLayout.ConversationDir(targetSlug) + "/candidates").ConfigureAwait(false);
                     await _store.MoveAsync(candidates, targetCandidates).ConfigureAwait(false);
                 }
+            }
+            if (sourceConversation != null)
+            {
+                var attachments = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var message in sourceConversation.Messages) CollectAttachmentPaths(attachments, sourceAttachments, message);
+                foreach (var variants in sourceConversation.Variants.Values)
+                    foreach (var message in variants) CollectAttachmentPaths(attachments, sourceAttachments, message);
+                var attachmentEntry = new TrashEntry
+                {
+                    Kind = "conversation-attachments",
+                    Name = sourceConversation.Title,
+                    OriginalPath = WorkspaceLayout.ConversationFile(sourceSlug, conversationId),
+                    StoredPath = "_trash/attachments-" + conversationId + "-" + Guid.NewGuid().ToString("N"),
+                    DeletedAtUtc = _clock.UtcNow
+                };
+                var moved = new List<KeyValuePair<string, string>>();
+                foreach (var path in attachments)
+                {
+                    if (!await _store.ExistsAsync(path).ConfigureAwait(false)) continue;
+                    string target = attachmentEntry.StoredPath + "/" + WorkspaceLayout.FileName(path);
+                    await _store.MoveAsync(path, target).ConfigureAwait(false);
+                    moved.Add(new KeyValuePair<string, string>(path, target));
+                }
+                if (moved.Count > 0)
+                {
+                    var entries = await ListTrashAsync().ConfigureAwait(false);
+                    entries.Add(attachmentEntry);
+                    await AtomicFile.WriteAsync(_store, TrashIndex, JsonStore.Serialize(entries)).ConfigureAwait(false);
+                }
+            }
+        }
+
+        private async Task<List<KeyValuePair<string, string>>> FindTrashedConversationAttachmentsAsync(string slug, string conversationId)
+        {
+            var result = new List<KeyValuePair<string, string>>();
+            var trash = await ListTrashAsync().ConfigureAwait(false);
+            foreach (var entry in trash)
+            {
+                if (entry.Kind != "conversation-attachments") continue;
+                var parts = entry.OriginalPath.Split('/');
+                if (parts.Length < 3 || parts[0] != slug || parts[2] != conversationId + ".json") continue;
+                foreach (var file in await _store.ListFilesAsync(entry.StoredPath, true).ConfigureAwait(false))
+                {
+                    string relative = file.Substring(entry.StoredPath.Length).TrimStart('/');
+                    result.Add(new KeyValuePair<string, string>(file, WorkspaceLayout.AttachmentsDir(slug) + "/" + relative));
+                }
+            }
+            return result;
+        }
+
+        private static string FindTrashedAttachment(IEnumerable<string> files, string conversationId, string name)
+        {
+            foreach (var file in files)
+            {
+                if (!file.StartsWith("_trash/", StringComparison.Ordinal) || !file.EndsWith("/" + name, StringComparison.OrdinalIgnoreCase)) continue;
+                if (file.IndexOf("/conversation-" + conversationId + "/", StringComparison.Ordinal) >= 0
+                    || file.IndexOf("/" + conversationId + "/", StringComparison.Ordinal) >= 0) return file;
+            }
+            return null;
+        }
+
+        private static void CollectAttachmentPaths(HashSet<string> paths, string attachmentsRoot, Message message)
+        {
+            if (message == null || message.Attachments == null) return;
+            foreach (var attachment in message.Attachments)
+            {
+                if (string.IsNullOrWhiteSpace(attachment.Path)) continue;
+                string path = attachment.Path.StartsWith(attachmentsRoot + "/", StringComparison.OrdinalIgnoreCase)
+                    ? attachment.Path : attachmentsRoot + "/" + WorkspaceLayout.FileName(attachment.Path);
+                paths.Add(path.Replace('\\', '/'));
             }
         }
 
