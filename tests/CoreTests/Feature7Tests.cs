@@ -16,6 +16,7 @@ namespace Yanshuai.Messages.Tests
             RegisterTts();
             RegisterTranslation();
             RegisterTechLog();
+            RegisterKnowledge();
         }
 
         // ═════════════ 朗读文本处理 ═════════════
@@ -335,6 +336,33 @@ namespace Yanshuai.Messages.Tests
 
                 Check.Equal("你好", clone.GetTranslation("zh-CN"), "克隆带上译文");
                 Check.Equal("Hello", clone.Content, "克隆带上原文");
+            });
+        }
+
+        // ═════════════ 知识库 ═════════════
+        private static void RegisterKnowledge()
+        {
+            Runner.Add("知识库", "只枚举根目录可注入文本并遵守字符预算", delegate
+            {
+                var store = new InMemoryFileStore();
+                store.WriteTextAsync("p/files/a.md", new string('甲', 1500)).GetAwaiter().GetResult();
+                store.WriteTextAsync("p/files/b.txt", "hello").GetAwaiter().GetResult();
+                store.WriteTextAsync("p/files/c.json", new string('丙', 1000)).GetAwaiter().GetResult();
+                store.WriteTextAsync("p/files/d.py", new string('丁', 1000)).GetAwaiter().GetResult();
+                store.WriteTextAsync("p/files/image.bin", "not-text").GetAwaiter().GetResult();
+                store.WriteTextAsync("p/files/sub/e.md", "nested").GetAwaiter().GetResult();
+                var service = new KnowledgeService(store, NullLogger.Instance);
+                var files = service.ListAsync("p", CancellationToken.None).GetAwaiter().GetResult();
+                Check.EqualInt(4, files.Count, "二进制与子目录被排除");
+                Check.Equal("a.md", files[0].Name, "按名称排序");
+                Check.EqualInt(System.Text.Encoding.UTF8.GetByteCount(new string('甲', 1500)), (int)files[0].SizeBytes, "文件大小来自字节长度");
+                Check.True(files[0].ModifiedAtUtc != default(DateTimeOffset), "修改时间来自存储");
+                var loaded = service.LoadAsync("p", CancellationToken.None).GetAwaiter().GetResult();
+                Check.EqualInt(4, loaded.Count, "总字符预算限制文件数");
+                int total = 0;
+                foreach (var item in loaded) total += item.Content.Length;
+                Check.EqualInt(PromptAssembler.KnowledgeTotalChars, total, "总预算不超限");
+                Check.EqualInt(PromptAssembler.KnowledgePerFileChars, loaded[0].Content.Length, "单文件截断");
             });
         }
 

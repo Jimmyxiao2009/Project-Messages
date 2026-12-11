@@ -116,6 +116,7 @@ namespace Yanshuai.Messages.Core
         [JsonProperty("path")] public string Path { get; set; } = "";
         [JsonProperty("size")] public long SizeBytes { get; set; }
         [JsonProperty("addedAtUtc")] public DateTimeOffset AddedAtUtc { get; set; } = DateTimeOffset.UtcNow;
+        [JsonProperty("modifiedAtUtc")] public DateTimeOffset ModifiedAtUtc { get; set; }
     }
 
     /// <summary>

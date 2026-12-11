@@ -35,6 +35,7 @@ namespace Yanshuai.Messages.Core
         private readonly IEmbedder _embedder;
         private readonly IUserInteraction _interaction;
         private readonly AgentRunner _runner;
+        private readonly KnowledgeService _knowledge;
         private readonly SemaphoreSlim _memoryExtractionGate = new SemaphoreSlim(1, 1);
         private readonly object _usageGate = new object();
         private readonly List<UsageInfo> _backgroundUsage = new List<UsageInfo>();
@@ -61,6 +62,7 @@ namespace Yanshuai.Messages.Core
             _embedder = embedder;
             _interaction = interaction ?? DenyAllInteraction.Instance;
             _runner = new AgentRunner(log);
+            _knowledge = new KnowledgeService(store, log);
             Registry = registry ?? ToolRegistry.CreateDefault();
             Compressor = new ContextCompressor(log);
         }
@@ -799,50 +801,9 @@ namespace Yanshuai.Messages.Core
             return "";
         }
 
-        private async Task<List<KnowledgeText>> LoadKnowledgeAsync(CancellationToken ct)
+        private Task<List<KnowledgeText>> LoadKnowledgeAsync(CancellationToken ct)
         {
-            var result = new List<KnowledgeText>();
-            if (string.IsNullOrEmpty(ProfileSlug)) return result;
-
-            IReadOnlyList<string> files;
-            try
-            {
-                files = await _store.ListFilesAsync(WorkspaceLayout.FilesDir(ProfileSlug), false).ConfigureAwait(false);
-            }
-            catch (Exception)
-            {
-                return result;
-            }
-
-            int used = 0;
-            var allowed = new string[] { ".md", ".txt", ".json", ".cs", ".py", ".js", ".ts", ".html", ".csv", ".yaml", ".yml", ".xml" };
-
-            foreach (var file in files)
-            {
-                if (used >= PromptAssembler.KnowledgeTotalChars) break;
-                ct.ThrowIfCancellationRequested();
-
-                var extension = WorkspaceLayout.Extension(file);
-                bool ok = false;
-                foreach (var candidate in allowed)
-                {
-                    if (string.Equals(extension, candidate, StringComparison.OrdinalIgnoreCase)) { ok = true; break; }
-                }
-                if (!ok) continue;
-
-                try
-                {
-                    var text = await _store.ReadTextAsync(file).ConfigureAwait(false);
-                    if (string.IsNullOrEmpty(text)) continue;
-
-                    var body = TextUtil.Truncate(text, PromptAssembler.KnowledgePerFileChars);
-                    result.Add(new KnowledgeText { Name = WorkspaceLayout.FileName(file), Content = body });
-                    used += body.Length;
-                }
-                catch (Exception) { }
-            }
-
-            return result;
+            return _knowledge.LoadAsync(ProfileSlug, ct);
         }
 
         private ToolContext BuildToolContext(PromptContext promptContext, int depth)

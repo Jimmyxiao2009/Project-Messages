@@ -36,6 +36,7 @@ namespace Yanshuai.Messages.Ui.Pages
             Section("数据");
             Row("会话", "查看与批量管理", delegate { Go<ConversationsPage>("profile"); return Task.CompletedTask; }, "\uE8BD");
             Row("文件", "档案文件与附件", delegate { Go<FilesPage>(); return Task.CompletedTask; }, "\uE8B7");
+            Row("知识库", "查看自动注入的文本文件", delegate { Go<KnowledgePage>(); return Task.CompletedTask; }, "\uE71D");
             Row("查看最终提示词", "检查装配结果", delegate { Go<PromptPreviewPage>(); return Task.CompletedTask; }, "\uE8A1");
             Command("新建会话", Symbol.Add, async delegate {
                 RequireIdle(); await S.OpenProfileAsync(p);

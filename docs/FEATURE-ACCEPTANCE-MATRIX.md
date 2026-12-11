@@ -48,3 +48,4 @@
 | AUTO-006 | `Message.ModelName` / `ProviderName` 从未写入，历史模型来源不可见 | `AgentRunner.cs` / `Timeline.cs` | P1 | BUILD VERIFIED | 助手消息追加时写入模型与 Provider 显示名，时间线与输出行展示；端到端断言通过；Core 502/502、ARM 构建与 APPX 校验通过 |
 | AUTO-007 | 群聊轮流指针按“当前轮”计数，新用户消息后始终为 0；发言人只靠提示词前缀，未结构化保存 | `ChatService.BuildGroupBlock` / `Message` / `Timeline` | P1 | BUILD VERIFIED | 改为按已完成最终助手轮次推进，轮流/点名确定性写入 SenderName/SenderProfileId，自由模式解析并剥离「角色名：」前缀；MessageIdRef/时间线/UI 展示发言人标签，旧消息默认空字段兼容；Core 509/509、ARM 构建与 APPX 校验通过 |
 | AUTO-008 | 静态扫描发现压缩标记与脚本源码长度已持久化但未在导出/历史 UI 展示 | `GlobalUsageLog.ToCsv` / `PackagePages` | P2 | BUILD VERIFIED | 全局用量 CSV 增加 compressed/savedTokens，摘要展示压缩节省；Python 历史显示源码长度；Core 512/512、ARM 构建与 APPX 校验通过 |
+| AUTO-009 | 知识库加载逻辑埋在 ChatService，用户无法查看哪些 files 会进入上下文 | `ChatService.LoadKnowledgeAsync` / `ProfilePage` | P2 | BUILD VERIFIED | 新增 KnowledgeService 统一枚举与流式加载，ChatService 复用；KnowledgePage 展示文件、大小、修改时间与注入规则，档案页加入口；根目录/扩展名/单文件与总字符预算测试通过；Core 513/513、ARM 构建与 APPX 校验通过 |
