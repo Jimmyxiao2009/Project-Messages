@@ -470,19 +470,11 @@ namespace Yanshuai.Messages.Core
         {
             if (http == null || api == null) return "缺少配置。";
 
-            var provider = ProviderFactory.Create(api, http, log);
-            var request = new ChatRequest
-            {
-                Api = api,
-                ApiKey = apiKey ?? "",
-                MaxTokens = 16
-            };
-            request.Turns.Add(ChatTurn.User("回复 ok 即可。"));
-
-            // 用指定的模型名（用户可能刚改过还没保存）
             var probeApi = api.Clone();
             if (!string.IsNullOrEmpty(model)) probeApi.Model = model;
-            request.Api = probeApi;
+            var provider = ProviderFactory.Create(probeApi, http, log);
+            var request = ModelSelection.CreateRequest(probeApi, apiKey ?? "", "回复 ok 即可。");
+            request.MaxTokens = (byte)Math.Min(16, Math.Max(1, request.MaxTokens ?? 16));
 
             try
             {

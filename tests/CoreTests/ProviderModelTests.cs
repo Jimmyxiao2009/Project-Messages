@@ -21,6 +21,16 @@ namespace Yanshuai.Messages.Tests
         }
         public static void Register()
         {
+            Runner.Add("Provider 模型", "连接测试复用选定模型元数据且不修改原配置", delegate {
+                var http = new FakeHttpTransport { NextBody = "{\"choices\":[{\"message\":{\"content\":\"ok\"}}]}" };
+                var api = new ApiProfile { Model="gpt-4o-mini", RequiresApiKey=false };
+                var result = ModelCatalog.TestConnectionAsync(http, api, "", "gpt-4o-mini", NullLogger.Instance, CancellationToken.None).GetAwaiter().GetResult();
+                Check.Contains(result, "连接正常", "测试成功");
+                var body = JObject.Parse(http.Requests[0].Body);
+                Check.Equal("gpt-4o-mini", (string)body["model"], "测试目标模型");
+                Check.True((int)body["max_tokens"] > 0 && (int)body["max_tokens"] <= 16, "测试输出上限受控");
+                Check.Equal("gpt-4o-mini", api.Model, "原配置模型不被改写");
+            });
             Runner.Add("Provider 模型", "能力缓存日期与可空生成参数保存后保持原值", delegate {
                 var api = new ApiProfile { ModelsFetchedAtUtc = new DateTimeOffset(2026,10,14,0,0,0,TimeSpan.Zero) };
                 api.ModelMetadataCache["known"] = new ModelMetadata { ModelId="known",Vision=true,Tools=false,Source=MetadataSource.Server };

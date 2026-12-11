@@ -56,11 +56,13 @@ namespace Yanshuai.Messages.Core
             api.Model = reference.Model;
             var metadata = source.ResolveMetadata(api.Model);
             if (metadata.ContextWindow > 0) api.MaxContextTokens = metadata.ContextWindow;
+            if (metadata.MaxOutputTokens > 0) api.MaxOutputTokens = metadata.MaxOutputTokens;
+            if (metadata.Vision.HasValue) api.VisionEnabled = metadata.Vision.Value;
             return api;
         }
 
         /// <summary>
-        /// 「这个模型收不收图片」的唯一判定入口。三个调用点必须都用它 ——
+        /// 判断「这个模型收不收图片」的唯一判定入口。三个调用点必须都用它 ——
         /// 判断依据分散过一次，症状是**图片被静默丢弃**：
         ///   ChatService 用元数据（放行，不报错）→ AgentRunner 用元数据（请求带 VisionEnabled=true）
         ///   → PromptAssembler 只看裸布尔量（false，于是 turn.Images 是空的）
@@ -75,6 +77,18 @@ namespace Yanshuai.Messages.Core
             if (metadata != null && metadata.Vision.HasValue) return metadata.Vision.Value;
             if (profile != null && profile.Api != null && profile.Api.VisionEnabled.HasValue) return profile.Api.VisionEnabled.Value;
             return api != null && api.VisionEnabled;
+        }
+
+        public static ChatRequest CreateRequest(ApiProfile api, string apiKey, string prompt)
+        {
+            if (api == null) throw new ArgumentNullException("api");
+            var request = new ChatRequest { Api = api, ApiKey = apiKey ?? "" };
+            request.Turns.Add(ChatTurn.User(prompt ?? ""));
+            var metadata = api.ResolveMetadata(api.Model);
+            request.MaxTokens = metadata.MaxOutputTokens > 0 ? Math.Min(metadata.MaxOutputTokens, 1024) : 256;
+            if (metadata.ContextWindow > 0) api.MaxContextTokens = metadata.ContextWindow;
+            if (metadata.Vision.HasValue) api.VisionEnabled = metadata.Vision.Value;
+            return request;
         }
 
         public static void SetDefault(ApiProfileFile providers, string providerId, string modelId)
