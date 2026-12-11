@@ -117,6 +117,22 @@ namespace Yanshuai.Messages.Core
         /// <summary>这条消息当时用的是哪个模型。模型被删/改名后历史仍能正确显示。</summary>
         [JsonProperty("modelName")] public string ModelName { get; set; } = "";
 
+        /// <summary>搜索正文：会话用户/助手正文与过程文本，忽略二进制附件与私有推理字段。</summary>
+        [JsonProperty("searchText")] public string SearchText { get; set; } = "";
+
+        public void RefreshSearchText()
+        {
+            var text = new System.Text.StringBuilder(Content ?? "");
+            if (ToolCalls != null)
+                foreach (var call in ToolCalls)
+                {
+                    if (call == null) continue;
+                    text.Append('\n').Append(call.Name ?? "").Append(' ').Append(call.ArgumentsJson ?? "");
+                    text.Append('\n').Append(call.ResultPreview ?? "");
+                }
+            SearchText = text.ToString();
+        }
+
         /// <summary>
         /// 译文缓存，键是语言标签（如 "zh-CN"）。
         ///
@@ -310,6 +326,7 @@ namespace Yanshuai.Messages.Core
                 if (m.Attachments == null) m.Attachments = new List<Attachment>();
                 if (m.Translations == null) m.Translations = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
                 m.EnsureNodeId();
+                m.RefreshSearchText();
             }
 
             // 候选池里的消息同样要补齐，否则切分支时会空引用
@@ -323,6 +340,7 @@ namespace Yanshuai.Messages.Core
                     if (m.Attachments == null) m.Attachments = new List<Attachment>();
                     if (m.Translations == null) m.Translations = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
                     if (string.IsNullOrEmpty(m.NodeId)) m.NodeId = pair.Key;
+                    m.RefreshSearchText();
                 }
             }
 

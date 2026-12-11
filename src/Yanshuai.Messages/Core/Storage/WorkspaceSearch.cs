@@ -40,6 +40,7 @@ namespace Yanshuai.Messages.Core
         private readonly Workspace _workspace;
         private readonly IFileStore _store;
         private readonly ILogger _log;
+        private readonly SemaphoreSlim _indexGate = new SemaphoreSlim(1, 1);
         private List<IndexedConversation> _conversations;
         private long _cacheRevision = -1;
         private readonly Dictionary<string, DateTimeOffset> _messageMtimes = new Dictionary<string, DateTimeOffset>(StringComparer.Ordinal);
@@ -59,23 +60,28 @@ namespace Yanshuai.Messages.Core
             var result = new List<WorkspaceSearchHit>();
             if (string.IsNullOrWhiteSpace(query)) return result;
             query = query.Trim();
-            if (_conversations == null || _cacheRevision != _workspace.DataRevision)
-                await RebuildConversationIndexAsync(ct).ConfigureAwait(false);
-            else
+            await _indexGate.WaitAsync(ct).ConfigureAwait(false);
+            try
             {
-                // DataRevision 未变时仍核对文件时间，避免外部写入/恢复后继续命中旧正文。
-                bool changed = false;
-                foreach (var conversation in _conversations)
+                if (_conversations == null || _cacheRevision != _workspace.DataRevision)
+                    await RebuildConversationIndexAsync(ct).ConfigureAwait(false);
+                else
                 {
-                    ct.ThrowIfCancellationRequested();
-                    var path = WorkspaceLayout.ConversationFile(conversation.ProfileSlug, conversation.Id);
-                    if (!await _store.ExistsAsync(path).ConfigureAwait(false)) { changed = true; break; }
-                    var mtime = await _store.GetLastModifiedAsync(path).ConfigureAwait(false);
-                    DateTimeOffset old;
-                    if (!_messageMtimes.TryGetValue(path, out old) || old != mtime) { changed = true; break; }
+                    // DataRevision 未变时仍核对文件时间，避免外部写入/恢复后继续命中旧正文。
+                    bool changed = false;
+                    foreach (var conversation in _conversations)
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        var path = WorkspaceLayout.ConversationFile(conversation.ProfileSlug, conversation.Id);
+                        if (!await _store.ExistsAsync(path).ConfigureAwait(false)) { changed = true; break; }
+                        var mtime = await _store.GetLastModifiedAsync(path).ConfigureAwait(false);
+                        DateTimeOffset old;
+                        if (!_messageMtimes.TryGetValue(path, out old) || old != mtime) { changed = true; break; }
+                    }
+                    if (changed) await RebuildConversationIndexAsync(ct).ConfigureAwait(false);
                 }
-                if (changed) await RebuildConversationIndexAsync(ct).ConfigureAwait(false);
             }
+            finally { _indexGate.Release(); }
 
             foreach (var profile in _workspace.Profiles)
             {
@@ -181,8 +187,10 @@ namespace Yanshuai.Messages.Core
                     {
                         ct.ThrowIfCancellationRequested();
                         var message = conversation.Messages[i];
-                        if (message == null || string.IsNullOrEmpty(message.Content)) continue;
-                        indexed.Messages.Add(new IndexedMessage { Id = message.Id, Index = i, Content = message.Content });
+                        string content = message.SearchText;
+                        if (string.IsNullOrEmpty(content)) content = message.Content ?? "";
+                        if (string.IsNullOrEmpty(content)) continue;
+                        indexed.Messages.Add(new IndexedMessage { Id = message.Id, Index = i, Content = content });
                     }
                     rebuilt.Add(indexed);
                 }
@@ -200,6 +208,18 @@ namespace Yanshuai.Messages.Core
             int length = Math.Min(text.Length - start, Math.Max(160, queryLength + 100));
             string snippet = text.Substring(start, length).Replace("\r", " ").Replace("\n", " ");
             return (start > 0 ? "…" : "") + snippet + (start + length < text.Length ? "…" : "");
+        }
+
+        public void InvalidateIndex()
+        {
+            _indexGate.Wait();
+            try
+            {
+                _conversations = null;
+                _cacheRevision = -1;
+                _messageMtimes.Clear();
+            }
+            finally { _indexGate.Release(); }
         }
     }
 }

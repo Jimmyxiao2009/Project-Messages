@@ -375,6 +375,10 @@ namespace Yanshuai.Messages.Core
         {
             if (conversation == null || string.IsNullOrEmpty(slug)) return;
 
+            foreach (var message in conversation.Messages)
+            {
+                if (message != null) message.RefreshSearchText();
+            }
             conversation.Touch();
             await AtomicFile.WriteAsync(_store,
                 WorkspaceLayout.ConversationFile(slug, conversation.Id),

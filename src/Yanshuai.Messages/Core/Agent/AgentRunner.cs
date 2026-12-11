@@ -370,6 +370,7 @@ namespace Yanshuai.Messages.Core
                     });
                 }
                 Append(request, result, assistantMessage);
+                assistantMessage.RefreshSearchText();
 
                 // 立刻把步骤推给 UI
                 if (!string.IsNullOrEmpty(response.Reasoning))
@@ -459,6 +460,7 @@ namespace Yanshuai.Messages.Core
 
                     // 记到对应的 ToolCallRecord，供投影时展示摘要
                     RecordToolPreview(assistantMessage, call.Id, text, outcome.Ok);
+                    assistantMessage.RefreshSearchText();
 
                     // 图片结果：追加一条带图片的用户消息，让视觉模型能看到
                     if (!string.IsNullOrEmpty(outcome.ImageBase64))
