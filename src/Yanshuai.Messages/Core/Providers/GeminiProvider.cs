@@ -341,6 +341,11 @@ namespace Yanshuai.Messages.Core
             }
             if (api != null && api.ResolveMetadata(api.Model).Reasoning == true)
                 generationConfig["thinkingConfig"] = new JObject { ["includeThoughts"] = true };
+            if (!string.IsNullOrEmpty(request.ResponseSchemaJson))
+            {
+                generationConfig["responseMimeType"] = "application/json";
+                generationConfig["responseSchema"] = StructuredOutput.ToGeminiSchema(StructuredOutput.ParseSchema(request.ResponseSchemaJson));
+            }
             if (generationConfig.Count > 0) body["generationConfig"] = generationConfig;
 
             if (api != null && api.CustomBody != null)

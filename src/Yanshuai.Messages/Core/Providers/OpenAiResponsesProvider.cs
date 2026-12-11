@@ -225,6 +225,19 @@ namespace Yanshuai.Messages.Core
             }
             MergeExtra(body, api.CustomBody);
             MergeExtra(body, request.ExtraBody);
+            if (!string.IsNullOrEmpty(request.ResponseSchemaJson))
+            {
+                body["text"] = new JObject
+                {
+                    ["format"] = new JObject
+                    {
+                        ["type"] = "json_schema",
+                        ["name"] = StructuredOutput.ToolName,
+                        ["strict"] = true,
+                        ["schema"] = StructuredOutput.ParseSchema(request.ResponseSchemaJson)
+                    }
+                };
+            }
             return body;
         }
 

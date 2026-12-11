@@ -144,6 +144,8 @@ namespace Yanshuai.Messages.Core
         public int? MaxTokens { get; set; }
         public bool Stream { get; set; }
         public bool VisionEnabled { get; set; }
+        /// <summary>可选的 JSON Schema；用于结构化输出探测与支持该能力的 Provider。</summary>
+        public string ResponseSchemaJson { get; set; } = "";
 
         /// <summary>
         /// 是否把 reasoning 回传给服务端。默认 false —— 标准 OpenAI 接口不接受这个字段，

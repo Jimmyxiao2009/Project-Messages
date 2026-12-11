@@ -344,6 +344,23 @@ namespace Yanshuai.Messages.Core
                 }
             }
 
+            if (!string.IsNullOrEmpty(request.ResponseSchemaJson))
+            {
+                var tools = body["tools"] as JArray ?? new JArray();
+                bool exists = false;
+                foreach (var tool in tools)
+                    if ((string)tool?["name"] == StructuredOutput.ToolName) { exists = true; break; }
+                if (!exists)
+                    tools.Add(new JObject
+                    {
+                        ["name"] = StructuredOutput.ToolName,
+                        ["description"] = "Return the structured response requested by the user.",
+                        ["input_schema"] = StructuredOutput.ParseSchema(request.ResponseSchemaJson)
+                    });
+                body["tools"] = tools;
+                body["tool_choice"] = new JObject { ["type"] = "tool", ["name"] = StructuredOutput.ToolName };
+            }
+
             body["model"] = string.IsNullOrEmpty(api.Model) ? "claude-sonnet-4-20250514" : api.Model;
             return body;
         }

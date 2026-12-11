@@ -73,6 +73,7 @@ namespace Yanshuai.Messages.Core
             if (request.Tools != null)
                 foreach (var tool in request.Tools)
                     total += EstimateToolSchema(tool);
+            total += Estimate(request.ResponseSchemaJson);
             return total;
         }
 

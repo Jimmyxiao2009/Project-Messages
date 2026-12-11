@@ -31,6 +31,44 @@ namespace Yanshuai.Messages.Tests
                 Check.True((int)body["max_tokens"] > 0 && (int)body["max_tokens"] <= 16, "测试输出上限受控");
                 Check.Equal("gpt-4o-mini", api.Model, "原配置模型不被改写");
             });
+            Runner.Add("Provider 模型", "结构化输出 Schema 进入四种 Provider 请求", delegate
+            {
+                var request = new ChatRequest
+                {
+                    Api = new ApiProfile { Model = "gpt-4o-mini", Provider = "openai" },
+                    ResponseSchemaJson = StructuredOutput.ProbeSchemaJson
+                };
+                request.Turns.Add(ChatTurn.User("probe"));
+                var openai = OpenAiChatProvider.BuildBody(request, false);
+                Check.Equal("json_schema", (string)openai["response_format"]["type"], "OpenAI Chat json_schema");
+                Check.Equal("object", (string)openai["response_format"]["json_schema"]["schema"]["type"], "OpenAI Chat schema");
+                var responses = OpenAiResponsesProvider.BuildBody(request, false);
+                Check.Equal("json_schema", (string)responses["text"]["format"]["type"], "Responses json_schema");
+                var gemini = GeminiChatProvider.BuildBody(request, false);
+                Check.Equal("application/json", (string)gemini["generationConfig"]["responseMimeType"], "Gemini JSON MIME");
+                Check.Equal("OBJECT", (string)gemini["generationConfig"]["responseSchema"]["type"], "Gemini Schema 类型转换");
+                var anthropic = AnthropicChatProvider.BuildRequest(request, false);
+                var anthropicBody = JObject.Parse(anthropic.Body);
+                Check.Equal("tool", (string)anthropicBody["tool_choice"]["type"], "Anthropic 强制工具调用");
+                Check.Equal("structured_output", (string)anthropicBody["tool_choice"]["name"], "Anthropic 结构化工具");
+                Check.Contains(anthropic.Body, "input_schema", "Anthropic 保留 Schema");
+            });
+
+            Runner.Add("Provider 模型", "结构化输出探测验证真实响应内容", delegate
+            {
+                var http = new FakeHttpTransport { NextBody = "{\"choices\":[{\"message\":{\"content\":\"{\\\"ok\\\":true}\"}}]}" };
+                var api = new ApiProfile { Model = "gpt-4o-mini", Provider = "openai", RequiresApiKey = false };
+                var result = ModelProbe.StructuredOutputAsync(http, api, "", "gpt-4o-mini", NullLogger.Instance, CancellationToken.None).GetAwaiter().GetResult();
+                Check.True(result.Ok, "符合 Schema 的响应通过");
+                Check.Equal("gpt-4o-mini", result.Model, "记录实际模型");
+                var body = JObject.Parse(http.Requests[0].Body);
+                Check.Equal("json_schema", (string)body["response_format"]["type"], "探测发送 Schema");
+                http.NextBody = "{\"choices\":[{\"message\":{\"content\":\"not-json\"}}]}";
+                result = ModelProbe.StructuredOutputAsync(http, api, "", "gpt-4o-mini", NullLogger.Instance, CancellationToken.None).GetAwaiter().GetResult();
+                Check.False(result.Ok, "非 JSON 响应不通过");
+                Check.Equal("invalid_structured_output", result.ErrorCode, "错误码明确");
+            });
+
             Runner.Add("Provider 模型", "能力缓存日期与可空生成参数保存后保持原值", delegate {
                 var api = new ApiProfile { ModelsFetchedAtUtc = new DateTimeOffset(2026,10,14,0,0,0,TimeSpan.Zero) };
                 api.ModelMetadataCache["known"] = new ModelMetadata { ModelId="known",Vision=true,Tools=false,Source=MetadataSource.Server };

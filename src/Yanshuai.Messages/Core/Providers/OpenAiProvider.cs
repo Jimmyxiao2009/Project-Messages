@@ -297,6 +297,19 @@ namespace Yanshuai.Messages.Core
             // The selected model is authoritative even if an older custom body
             // still contains the provider's previous default model.
             body["model"] = string.IsNullOrEmpty(api.Model) ? "gpt-4o-mini" : api.Model;
+            if (!string.IsNullOrEmpty(request.ResponseSchemaJson))
+            {
+                body["response_format"] = new JObject
+                {
+                    ["type"] = "json_schema",
+                    ["json_schema"] = new JObject
+                    {
+                        ["name"] = StructuredOutput.ToolName,
+                        ["strict"] = true,
+                        ["schema"] = StructuredOutput.ParseSchema(request.ResponseSchemaJson)
+                    }
+                };
+            }
             return body;
         }
 
