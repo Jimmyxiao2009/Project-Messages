@@ -71,6 +71,25 @@ namespace Yanshuai.Messages.Tests
                 Check.EqualInt(2, initializes, "重新初始化一次");
             });
 
+            Runner.Add("MCP 集成", "并发调用与会话失效重试不会交叉响应", delegate
+            {
+                var transport = new AdapterTransport();
+                var server = new McpServerConfig { Id = "srv", Name = "Server", Url = "https://example.test/mcp" };
+                var client = new McpClient(transport, server);
+                client.InitializeAsync(CancellationToken.None).GetAwaiter().GetResult();
+                transport.BeforeCall = delegate (int index)
+                {
+                    System.Threading.Thread.Sleep(index == 1 ? 30 : 1);
+                    if (index == 1) transport.ExpireNextCall = true;
+                };
+                var first = client.CallAsync("echo", "{\"text\":\"first\"}", CancellationToken.None);
+                var second = client.CallAsync("echo", "{\"text\":\"second\"}", CancellationToken.None);
+                Task.WaitAll(first, second);
+                Check.True(first.Result.Ok && second.Result.Ok, "两次调用都成功");
+                Check.Contains(first.Result.Content, "first", "首次响应未串线");
+                Check.Contains(second.Result.Content, "second", "第二次响应未串线");
+            });
+
             Runner.Add("MCP 集成", "重复列出工具不会重复 Initialize", delegate
             {
                 var transport = new AdapterTransport();
@@ -88,11 +107,18 @@ namespace Yanshuai.Messages.Tests
         {
             public readonly List<HttpRequestSpec> Requests = new List<HttpRequestSpec>();
             public bool ExpireNextCall;
+            public Action<int> BeforeCall;
+            private int _calls;
             public Task<HttpResponseSpec> SendAsync(HttpRequestSpec request, CancellationToken ct)
             {
                 Requests.Add(request);
                 var body = JObject.Parse(request.Body);
                 string method = (string)body["method"];
+                if (method == "tools/call")
+                {
+                    int call = Interlocked.Increment(ref _calls);
+                    if (BeforeCall != null) BeforeCall(call);
+                }
                 if (method == "tools/call" && ExpireNextCall)
                 {
                     ExpireNextCall = false;

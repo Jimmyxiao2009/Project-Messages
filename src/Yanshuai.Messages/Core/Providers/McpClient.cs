@@ -18,6 +18,7 @@ namespace Yanshuai.Messages.Core
         private readonly IHttpTransport _http;
         private readonly McpServerConfig _server;
         private readonly SemaphoreSlim _initLock = new SemaphoreSlim(1, 1);
+        private readonly SemaphoreSlim _requestLock = new SemaphoreSlim(1, 1);
         private string _session = "";
         private string _version = "2025-06-18";
         private int _id;
@@ -28,6 +29,18 @@ namespace Yanshuai.Messages.Core
         public McpClient(IHttpTransport http, McpServerConfig server) { _http = http; _server = server; }
 
         public async Task InitializeAsync(CancellationToken ct, bool force = false)
+        {
+            if (_initialized) return;
+            await _requestLock.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                if (_initialized && !force) return;
+                await InitializeCoreAsync(ct, force).ConfigureAwait(false);
+            }
+            finally { _requestLock.Release(); }
+        }
+
+        private async Task InitializeCoreAsync(CancellationToken ct, bool force)
         {
             if (force)
             {
@@ -52,7 +65,7 @@ namespace Yanshuai.Messages.Core
                 }, ct, true).ConfigureAwait(false);
                 var negotiated = (string)result["protocolVersion"];
                 if (!string.IsNullOrEmpty(negotiated)) _version = negotiated;
-                var notifications = await RequestAsync("notifications/initialized", new JObject(), ct, false).ConfigureAwait(false);
+                await RequestAsync("notifications/initialized", new JObject(), ct, false).ConfigureAwait(false);
                 _initialized = true;
             }
             finally { _initLock.Release(); }
@@ -60,17 +73,22 @@ namespace Yanshuai.Messages.Core
 
         public async Task<List<string>> ListToolsAsync(CancellationToken ct)
         {
-            try { return await ListToolsOnceAsync(ct).ConfigureAwait(false); }
-            catch (McpSessionExpiredException)
+            await InitializeAsync(ct).ConfigureAwait(false);
+            await _requestLock.WaitAsync(ct).ConfigureAwait(false);
+            try
             {
-                await InitializeAsync(ct, true).ConfigureAwait(false);
-                return await ListToolsOnceAsync(ct).ConfigureAwait(false);
+                try { return await ListToolsOnceCoreAsync(ct).ConfigureAwait(false); }
+                catch (McpSessionExpiredException)
+                {
+                    await InitializeCoreAsync(ct, true).ConfigureAwait(false);
+                    return await ListToolsOnceCoreAsync(ct).ConfigureAwait(false);
+                }
             }
+            finally { _requestLock.Release(); }
         }
 
-        private async Task<List<string>> ListToolsOnceAsync(CancellationToken ct)
+        private async Task<List<string>> ListToolsOnceCoreAsync(CancellationToken ct)
         {
-            await InitializeAsync(ct).ConfigureAwait(false);
             var tools = new List<string>();
             var seen = new HashSet<string>(StringComparer.Ordinal);
             var seenCursors = new HashSet<string>(StringComparer.Ordinal);
@@ -112,24 +130,34 @@ namespace Yanshuai.Messages.Core
                 return ToolResult.Failure("MCP 工具参数必须是有效的 JSON 对象。");
             }
             await InitializeAsync(ct).ConfigureAwait(false);
-            JObject result;
+            await _requestLock.WaitAsync(ct).ConfigureAwait(false);
             try
             {
-                result = await RequestAsync("tools/call", new JObject
+                JObject result;
+                try
                 {
-                    ["name"] = name,
-                    ["arguments"] = args
-                }, ct).ConfigureAwait(false);
-            }
-            catch (McpSessionExpiredException)
-            {
-                await InitializeAsync(ct, true).ConfigureAwait(false);
-                result = await RequestAsync("tools/call", new JObject
+                    result = await RequestAsync("tools/call", new JObject
+                    {
+                        ["name"] = name,
+                        ["arguments"] = args
+                    }, ct).ConfigureAwait(false);
+                }
+                catch (McpSessionExpiredException)
                 {
-                    ["name"] = name,
-                    ["arguments"] = args
-                }, ct).ConfigureAwait(false);
+                    await InitializeCoreAsync(ct, true).ConfigureAwait(false);
+                    result = await RequestAsync("tools/call", new JObject
+                    {
+                        ["name"] = name,
+                        ["arguments"] = args
+                    }, ct).ConfigureAwait(false);
+                }
+                return FormatToolResult(result);
             }
+            finally { _requestLock.Release(); }
+        }
+
+        private static ToolResult FormatToolResult(JObject result)
+        {
             var text = new StringBuilder();
             var parts = result["content"] as JArray;
             if (parts != null)
