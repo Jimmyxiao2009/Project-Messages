@@ -699,7 +699,7 @@ namespace Yanshuai.Messages.Core
             if (message == null) return;
             GroupMember sender = decision != null && decision.Speakers.Count == 1 ? decision.Speakers[0] : null;
             string content = message.Content ?? "";
-            var parsed = GroupChat.ParseSpeakerPrefix(Conversation, content);
+            var parsed = GroupChat.ParseSpeakerPrefix(Conversation, content, delegate (string id) { return _workspace.FindProfile(id); });
             if (sender == null && parsed.Member != null)
             {
                 sender = parsed.Member;

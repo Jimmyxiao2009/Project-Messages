@@ -221,16 +221,21 @@ namespace Yanshuai.Messages.Core
         /// <summary>解析自由模式要求模型输出的「角色名：」前缀；命中已知成员时剥离前缀。</summary>
         public static GroupSpeakerPrefix ParseSpeakerPrefix(Conversation conversation, string content)
         {
+            return ParseSpeakerPrefix(conversation, content, null);
+        }
+
+        public static GroupSpeakerPrefix ParseSpeakerPrefix(Conversation conversation, string content, Func<string, Profile> resolveProfile)
+        {
             var result = new GroupSpeakerPrefix { Content = content ?? "" };
             if (string.IsNullOrEmpty(result.Content)) return result;
             var members = ActiveMembers(conversation);
             members.Sort(delegate (GroupMember a, GroupMember b)
             {
-                return DisplayName(b).Length.CompareTo(DisplayName(a).Length);
+                return SpeakerName(b, resolveProfile).Length.CompareTo(SpeakerName(a, resolveProfile).Length);
             });
             foreach (var member in members)
             {
-                var name = DisplayName(member);
+                var name = SpeakerName(member, resolveProfile);
                 if (name.Length == 0) continue;
                 if (!result.Content.StartsWith(name, StringComparison.Ordinal)) continue;
                 int index = name.Length;

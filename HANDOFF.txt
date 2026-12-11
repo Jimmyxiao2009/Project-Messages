@@ -37,6 +37,7 @@ AlterGate 固定发布 https://github.com/MoonlightLabCN/Project-AlterGate/relea
    https://github.com/MoonlightLabCN/Project-AlterGate
 
 其他已确认的功能缺口
+- 2026-12-11 群聊自由模式身份解析补全（待提交）：ParseSpeakerPrefix 支持档案名解析回调，成员名为空时按实际档案显示名识别并剥离前缀，长名称优先；ChatService 已接入。Core 513/513，ARM Release/.NET Native 构建与 APPX 身份/Python 载荷校验通过。
 - 2026-12-11 用量导出成本字段（提交 `1d093ae`）：GlobalUsageRecord 保留分记录 ModelCostEstimate，CSV 增加 cost/costCurrency/costKnown/costPartial；未知成本明确为未知而非免费。Core 513/513，ARM Release/.NET Native 构建与 APPX 身份/Python 载荷校验通过。
 - 2026-12-11 知识库文件可见性（提交 `1ceb70c`）：新增 KnowledgeService 统一档案 files 根目录可注入文本的枚举与流式加载，ChatService 复用；新增 KnowledgePage 展示文件、大小、修改时间与注入规则，档案页加入口。根目录、扩展名、单文件与总字符预算测试通过；Core 513/513，ARM Release/.NET Native 构建与 APPX 身份/Python 载荷校验通过。
 - 2026-12-11 最终静态审计收尾（提交 `f0c0a58`）：扫描序列化字段、XAML 事件与空委托，未发现缺失事件或空点击处理；补齐压缩标记/节省 token 的全局 CSV 与摘要展示、Python 历史源码长度展示。KnowledgeFile.AddedAtUtc 属于未接入的旧 knowledge.json 模型，当前设计按 files 根目录自动注入，保留字段兼容旧数据。Core 512/512，ARM Release/.NET Native 构建与 APPX 身份/Python 载荷校验通过。

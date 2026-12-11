@@ -476,6 +476,13 @@ namespace Yanshuai.Messages.Tests
                 var none = GroupChat.ParseSpeakerPrefix(conversation, "普通回复");
                 Check.True(none.Member == null, "无前缀不误判");
                 Check.Equal("普通回复", none.Content, "正文保持不变");
+                var unnamed = new Conversation();
+                unnamed.Members.Add(new GroupMember { ProfileId = "p1", Name = "" });
+                unnamed.Members.Add(new GroupMember { ProfileId = "p2", Name = "乙" });
+                var profiles = new Dictionary<string, Profile> { ["p1"] = new Profile { Id = "p1", Name = "甲档案" } };
+                var fallback = GroupChat.ParseSpeakerPrefix(unnamed, "甲档案：你好", delegate (string id) { Profile p; return profiles.TryGetValue(id, out p) ? p : null; });
+                Check.Equal("p1", fallback.Member.ProfileId, "空成员名回退档案名");
+                Check.Equal("你好", fallback.Content, "档案名前缀被剥离");
             });
 
             Runner.Add("群聊", "禁用成员被排除", delegate
