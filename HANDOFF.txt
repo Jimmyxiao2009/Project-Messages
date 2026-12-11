@@ -23,14 +23,14 @@ AlterGate 固定发布 https://github.com/MoonlightLabCN/Project-AlterGate/relea
 2026-12-11 发布产物完整性复核：完整下载 v1.3.17.3-20261211-r3 的 APPX、install.zip、SigningCertificate.cer 与 SHA256SUMS，sha256sum -c 三项全部 OK。APPX 15,140,299 字节（1649910a8e0364a3f9ce43ac6aa9536a9802765369b0b5d9a6ccd6e0f80cdc1b），ZIP 18,761,741 字节（9ed339c783ed349759c1bcf120e5e91c06f66a9f68d8726f29eed9640e8df12f），证书 b914b566cb7d4061471a6e8fec2bc2bf9f43dc74ffda4608395de64d14e817a5。
 
 用户反馈与当前状态
-1. Markdown 支持不全（待修）。当前手写解析器有可复现的缺口。无前导竖线的表格、表格里的转义竖线、引用式链接、行尾两个空格的硬换行，以及围栏代码块中的独立 $$ 都需要测试。源码 Ui/MarkdownBlock.cs。
-2. 长会话滚动与加载慢（待修）。历史分页仍先投影整条会话再截取。刷新会重建时间线。流式长正文仍反复重排整段 Markdown。加载旧历史的锚点也需要保住正在看的消息与像素偏移。用长会话真机检查首屏、向上加载和生成期间滚动。源码 Ui/MainPage.Navigation.cs、Ui/MainPage.xaml.cs、Core/Timeline.cs。
+1. Markdown 支持不全（代码已修，待真机视觉）。已补齐无前导竖线表格、转义/代码内竖线、引用式链接、行尾两空格/反斜杠硬换行，并修复围栏代码内独立 $$ 被误当公式。179 屏视觉与真机重排未验。源码 Ui/MarkdownBlock.cs。
+2. 长会话滚动与加载慢（部分已改，待真机）。Timeline 已支持区间投影，UI 只投影可见区间，首屏保持完整轮次；搜索与日志已低内存化。流式长正文重排、旧历史像素锚点与 W10M 帧率/内存仍需真机测量。源码 Ui/MainPage.Navigation.cs、Ui/MainPage.xaml.cs、Core/Timeline.cs。
 3. 硬件返回键（部分已改，待真机）。已调整返回路径和旧系统的确认框。分别验证键盘开启、会话返回、附件或详情页、未保存表单、审批和追问。最初的硬件键具体故障尚未真机复现。源码 Ui/MainPage.xaml.cs、Ui/Pages/DetailPage.cs。
 4. 添加图片麻烦，新会话首条发不了附件（代码已改，待真机）。新会话可从输入框选照片或文件，首条消息可以带附件。切换会话时隔离未发送草稿，发送前校验失败保留文字和附件。验证首条仅图片、图文一起发、取消选取、模型拒绝图片、A/B 会话切换。源码 Ui/MainPage.xaml.cs、Ui/MainPage.Navigation.cs、Ui/Pages/FilePages.cs。
 5. 正常关闭后启动总提示上次异常退出（代码已改，待真机）。原逻辑把已捕获异常写入的诊断日志当成退出证据，已去掉该启动判断路径。验证正常关闭重开、后台恢复，并确认真实错误可在诊断页查看。源码 Ui/MainPage.Navigation.cs。
-6. 15 轮工具调用上限（代码已改，待端到端验证）。15 是默认模型请求轮数，同轮可以并行调用多个工具。档案可调上限。到顶后用已有结果发一次不带工具的收尾请求，并标记已达上限。继续需再发消息。现有累计 token 字段还未接到普通聊天预算配置。源码 Core/Agent/AgentRunner.cs、Ui/Pages/ProfilePages.cs。
+6. 15 轮工具调用上限（代码已改，待端到端验证）。15 是默认模型请求轮数，同轮可以并行调用多个工具。档案可调上限。到顶后用已有结果发一次不带工具的收尾请求，并标记已达上限。继续需再发消息。每日 token 预算已接入发送前上下文估算，可预警或阻止发送。源码 Core/Agent/AgentRunner.cs、Core/Diagnostics/UsageBudgetService.cs、Ui/Pages/ProfilePages.cs。
 7. 每轮 tool call 的推理要等整段结束才出现（已接已收到的增量，待真机）。UI 现在用收到的推理片段更新思考行，Gemini 的 thought 增量已经和正文分开。要用多轮工具调用验证每轮在工具执行前可见、下一轮正确另起，以及完成后和重开会话时的显示。服务端只在结束时发摘要的情况需单独确认。源码 Ui/MainPage.Navigation.cs、Ui/MainPage.xaml.cs、Core/Providers/GeminiProvider.cs。
-8. 总结型推理（部分待修）。OpenAI Responses 的推理摘要仍未接入。当前 OpenAI 兼容解析按 Chat Completions 的 choices/delta 工作。Anthropic 的思考块签名及 Gemini 的 thoughtSignature 续轮回传也待补。分别验证增量、完成结果及带工具结果的下一次请求，避免只验证单轮。源码 Core/Providers。
+8. 总结型推理（代码已接，待真实 Provider 验证）。OpenAI Responses 已解析 reasoning summary/reasoning text 增量与完成结果，并回传 reasoning state；Anthropic thinking 签名与 Gemini thoughtSignature 已进入工具续轮。仍需真实服务验证增量、完成结果及带工具结果的下一次请求。源码 Core/Providers。
 9. Python 总超时、停止不了、运行卡（部分已改，待真机）。桌面已验证包装层退出码、超时和主动停止。现有 PyUwp ABI 无法强制中断阻塞的原生调用。真机要测首次初始化、连续短脚本、纯 Python 长循环停止、阻塞调用返回后的下一次执行及运行耗时。源码 Platform/PyUwpScriptRuntime.cs、Core/Scripting/PyUwpProtocol.cs。
 10. 模型要有 pip 类工具（已接纯 Python，待真机）。package_install 可按包名和版本从 PyPI 下载校验，也能装档案里的本地 wheel。package_list 可查看并供 run_python 导入。桌面已用仓库样例和 six==1.17.0 验证安装与导入。依赖逐个安装，原生扩展待接入。源码 Core/Python。
 11. TCC 设备端编译后缓存（待接入）。Chronos 源码有 .tccmod 序列化器和加载器，现成 Studio 路径为桌面交叉编译。言枢需要可随 ARM32 App 部署的设备端编译入口和 CPython 原生扩展导入桥。首次编译应保存可重定位的 .tccmod，跨进程重新映射，不持久化裸地址。缓存键纳入源码、头文件、编译参数、编译器版本及 Python ABI。验收时记录真机首次编译，并确认重启后二次加载不触发编译。
