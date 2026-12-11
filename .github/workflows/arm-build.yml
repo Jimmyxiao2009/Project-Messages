@@ -329,7 +329,7 @@ jobs:
             $zip = Join-Path $dist "Yanshuai.Messages_${version}_ARM-install.zip"
             Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zip -CompressionLevel Optimal
 
-            $assets = @($signedAppx, $zip, $cer)
+            $assets = @($signedAppx, $zip, $cer) | ForEach-Object { Get-Item -LiteralPath $_ }
             $sums = Join-Path $dist "Project-Messages-v${version}-20261211-SHA256SUMS.txt"
             $lines = $assets | ForEach-Object { "$((Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant())  $($_.Name)" }
             Set-Content -LiteralPath $sums -Value $lines -Encoding ASCII
