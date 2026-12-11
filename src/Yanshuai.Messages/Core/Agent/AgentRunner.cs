@@ -750,6 +750,11 @@ namespace Yanshuai.Messages.Core
 
         private void Append(AgentRunRequest request, AgentRunResult result, Message message)
         {
+            if (message != null && message.Role == MessageRole.Assistant && request.Api != null)
+            {
+                if (string.IsNullOrEmpty(message.ModelName)) message.ModelName = request.Api.Model ?? "";
+                if (string.IsNullOrEmpty(message.ProviderName)) message.ProviderName = request.Api.Name ?? "";
+            }
             request.Conversation.Messages.Add(message);
             request.Conversation.Touch();
             result.AppendedMessages++;

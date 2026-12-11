@@ -679,5 +679,7 @@ namespace Yanshuai.Messages.Core
     {
         public string MessageId { get; set; }
         public int Index { get; set; }
+        public string ModelName { get; set; }
+        public string ProviderName { get; set; }
     }
 }

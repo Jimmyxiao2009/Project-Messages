@@ -259,6 +259,19 @@ namespace Yanshuai.Messages.Ui
         public int LineHeight { get { return Platform.AppServices.Current.Workspace.Settings.LineHeight; } }
         public string QuoteColor { get { return Appearance.QuoteColor; } }
         public string BracketColor { get { return Appearance.BracketColor; } }
+        public string ModelLabel
+        {
+            get
+            {
+                var source = Row.Source;
+                if (source == null) return "";
+                var parts = new List<string>();
+                if (!string.IsNullOrWhiteSpace(source.ModelName)) parts.Add(source.ModelName);
+                if (!string.IsNullOrWhiteSpace(source.ProviderName)) parts.Add(source.ProviderName);
+                return string.Join(" · ", parts.ToArray());
+            }
+        }
+        public Visibility ModelLabelVisibility { get { return string.IsNullOrEmpty(ModelLabel) ? Visibility.Collapsed : Visibility.Visible; } }
         public Brush UserBrush { get { var color = ThemeHelper.ParseHex(Appearance.UserBubbleColor); return color.A > 0 ? new SolidColorBrush(color) : ConversationVm.Brush("AccentBrush"); } }
         public Brush UserForeground { get { var color = ThemeHelper.ParseHex(Appearance.UserBubbleColor); return color.A > 0 ? new SolidColorBrush(ThemeHelper.ContrastForeground(color)) : ConversationVm.Brush("OnAccentBrush"); } }
         public Brush AiBrush { get { var color = ThemeHelper.ParseHex(Appearance.AiBubbleColor); return color.A > 0 ? new SolidColorBrush(color) : new SolidColorBrush(Windows.UI.Colors.Transparent); } }

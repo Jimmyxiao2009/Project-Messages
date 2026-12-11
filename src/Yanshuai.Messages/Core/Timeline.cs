@@ -216,7 +216,7 @@ namespace Yanshuai.Messages.Core
                     {
                         Kind = msg.Failed ? RowKind.Error : RowKind.Output,
                         Key = "o:" + msg.Id,
-                        Source = new MessageIdRef { MessageId = msg.Id, Index = i },
+                        Source = new MessageIdRef { MessageId = msg.Id, Index = i, ModelName = msg.ModelName, ProviderName = msg.ProviderName },
                         Text = msg.Content,
                         IsFinal = true,
                         Failed = msg.Failed,

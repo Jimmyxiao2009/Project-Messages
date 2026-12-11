@@ -675,6 +675,9 @@ namespace Yanshuai.Messages.Tests
                     Check.EqualInt(1, entries.Count, "索引里有一条");
                     Check.Contains(entries[0].Title, "登录", "标题取自首句");
                     Check.Contains(entries[0].Preview, "收到", "预览取最后输出");
+                    var assistant = env.Chat.Conversation.Messages.FindLast(x => x.Role == MessageRole.Assistant);
+                    Check.Equal(env.Api.Model, assistant.ModelName, "历史消息保留模型名");
+                    Check.Equal(env.Api.Name, assistant.ProviderName, "历史消息保留 Provider 显示名");
                 }
             });
         }
