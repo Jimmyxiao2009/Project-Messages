@@ -16,7 +16,7 @@
 
 从 [Releases](https://github.com/Jimmyxiao2009/Project-Messages/releases) 下载 ARM 安装 ZIP，按包内 `INSTALL.txt` 操作：在手机开启开发者模式，安装或信任公钥 `.cer`，安装 `Dependencies/ARM` 中的框架依赖，再侧载主 `.appx`；也可使用 Device Portal 部署。依赖必须是 ARM32，ARM64 包不能代替。
 
-当前签名发布版本为 **1.3.17.3**，最低系统声明为 Windows 10 Mobile **10.0.14393.0**。本次发布由 GitHub Actions 完成 Core 回归测试、ARM Release 构建、完整 Python 运行时打包、自签签名和安装包静态校验，**未进行手机真机安装及交互实测**。安装前请按包内 `INSTALL.txt` 信任公钥证书。
+当前签名发布版本为 **1.3.17.3**（[r4 ARM32 Release](https://github.com/Jimmyxiao2009/Project-Messages/releases/tag/v1.3.17.3-20261211-r4)），最低系统声明为 Windows 10 Mobile **10.0.14393.0**。本次发布由 GitHub Actions 完成 Core 回归测试、ARM Release 构建、完整 Python 运行时打包、自签签名和安装包静态校验，**未进行手机真机安装及交互实测**。安装前请按包内 `INSTALL.txt` 信任公钥证书。
 
 ## 源码结构
 
