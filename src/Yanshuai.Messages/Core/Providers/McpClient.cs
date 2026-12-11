@@ -52,7 +52,7 @@ namespace Yanshuai.Messages.Core
                 }, ct, true).ConfigureAwait(false);
                 var negotiated = (string)result["protocolVersion"];
                 if (!string.IsNullOrEmpty(negotiated)) _version = negotiated;
-                await SendAsync(new JObject { ["jsonrpc"] = "2.0", ["method"] = "notifications/initialized" }, ct, false).ConfigureAwait(false);
+                var notifications = await RequestAsync("notifications/initialized", new JObject(), ct, false).ConfigureAwait(false);
                 _initialized = true;
             }
             finally { _initLock.Release(); }
@@ -149,10 +149,15 @@ namespace Yanshuai.Messages.Core
         private async Task<JObject> RequestAsync(string method, JObject parameters, CancellationToken ct, bool initializing = false)
         {
             int id = Interlocked.Increment(ref _id);
+            bool notification = string.Equals(method, "notifications/initialized", StringComparison.Ordinal);
             var response = await SendAsync(new JObject
             {
-                ["jsonrpc"] = "2.0", ["id"] = id, ["method"] = method, ["params"] = parameters
+                ["jsonrpc"] = "2.0",
+                ["method"] = method,
+                ["params"] = parameters,
+                ["id"] = notification ? (JToken)JValue.CreateNull() : (JToken)id
             }, ct, initializing).ConfigureAwait(false);
+            if (notification) return new JObject();
             JObject message = null;
             if ((response.ContentType ?? "").IndexOf("event-stream", StringComparison.OrdinalIgnoreCase) >= 0)
             {

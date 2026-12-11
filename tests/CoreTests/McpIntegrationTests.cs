@@ -36,6 +36,7 @@ namespace Yanshuai.Messages.Tests
                 Check.Contains(result.Content, "hello", "服务端结果返回");
                 Check.EqualInt(3, transport.Requests.Count, "initialize + initialized + tools/call");
                 Check.Equal("echo", (string)JObject.Parse(transport.Requests[2].Body)["params"]["name"], "调用真实工具名");
+                Check.Equal(JTokenType.Null, JObject.Parse(transport.Requests[1].Body)["id"].Type, "initialized 是通知而非请求");
                 Check.True(transport.Requests[2].Headers.ContainsKey("Mcp-Session-Id"), "复用会话");
             });
 
