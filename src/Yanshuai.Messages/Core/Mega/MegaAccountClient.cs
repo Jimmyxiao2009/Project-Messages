@@ -245,7 +245,13 @@ namespace Yanshuai.Messages.Core
             try
             {
                 var payload = JsonConvert.DeserializeObject<MegaTokenPayload>(json);
-                return Task.FromResult(payload == null ? null : payload.ToTokenSet());
+                var tokens = payload == null ? null : payload.ToTokenSet();
+                if (tokens != null && MegaAccountOptions.IsLegacyBaseUrl(tokens.BaseUrl))
+                {
+                    tokens.BaseUrl = MegaAccountOptions.ProductionBaseUrl;
+                    _secrets.Set(TokenKey, JsonConvert.SerializeObject(MegaTokenPayload.FromTokenSet(tokens)));
+                }
+                return Task.FromResult(tokens);
             }
             catch
             {

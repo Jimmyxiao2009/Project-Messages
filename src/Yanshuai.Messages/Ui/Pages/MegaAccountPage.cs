@@ -13,8 +13,8 @@ namespace Yanshuai.Messages.Ui.Pages
 
             Text("Mega 集成默认关闭。连接后只读取账号基本信息；不会上传 AI 会话、提示词、附件、模型密钥、角色或工具调用。", true);
             var enabled = Toggle("启用 Mega 集成", settings.Enabled, "关闭时保留原有言枢功能，不发起 Mega 请求。");
-            var baseUrl = Field("Mega 服务地址", settings.BaseUrl);
-            baseUrl.PlaceholderText = "https://mega.example.com";
+            var baseUrl = Field("Mega 服务地址", MegaAccountOptions.NormalizeBaseUrl(settings.BaseUrl));
+            baseUrl.PlaceholderText = MegaAccountOptions.ProductionBaseUrl;
             var clientId = Field("公共客户端 ID", settings.ClientId);
             clientId.PlaceholderText = "服务端登记的 Messages client_id";
             Text("授权回调固定为 megamessages://oauth/callback，必须与登记值完全一致。", true);
@@ -25,17 +25,19 @@ namespace Yanshuai.Messages.Ui.Pages
 
             Func<Task> save = async delegate
             {
+                var normalizedBaseUrl = MegaAccountOptions.NormalizeBaseUrl(baseUrl.Text);
                 if (enabled.IsOn)
                 {
                     new MegaAccountOptions
                     {
-                        BaseUrl = baseUrl.Text.Trim(),
+                        BaseUrl = normalizedBaseUrl,
                         ClientId = clientId.Text.Trim()
                     }.Validate();
                 }
 
                 settings.Enabled = enabled.IsOn;
-                settings.BaseUrl = baseUrl.Text.Trim();
+                settings.BaseUrl = normalizedBaseUrl;
+                baseUrl.Text = normalizedBaseUrl;
                 settings.ClientId = clientId.Text.Trim();
                 W.Settings.Mega = settings;
                 await W.SaveSettingsAsync();

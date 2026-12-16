@@ -173,6 +173,25 @@ namespace Yanshuai.Messages.Tests
                 Check.False(json.Contains("refresh_token"), "不写 refresh token");
                 Check.False(json.Contains("code_verifier"), "不写 PKCE verifier");
             });
+
+            Runner.Add("Mega OAuth", "默认使用正式入口并自动迁移旧测试地址与已保存令牌", delegate
+            {
+                var defaults = new MegaAccountOptions();
+                Check.Equal("https://api.mobilecore.win", defaults.BaseUrl, "默认正式 API 地址");
+                Check.Equal("https://api.mobilecore.win", MegaAccountOptions.NormalizeBaseUrl("https://103.236.91.136:6680/"), "迁移旧测试端口地址");
+
+                var secrets = new InMemorySecretStore();
+                secrets.Set(MegaAccountClient.TokenKey, "{\"BaseUrl\":\"https://103.236.91.136:6680\",\"ClientId\":\"client-1\"," +
+                    "\"AccessToken\":\"access-legacy\",\"RefreshToken\":\"refresh-legacy\",\"ExpiresAtUtc\":\"2099-01-01T00:00:00+00:00\"}");
+                var http = new FakeHttpTransport { NextStatus = 200, NextBody = "{\"subject\":\"u1\",\"app_id\":\"client-1\",\"consent_id\":\"c1\",\"scope\":\"profile.read\"}" };
+                var client = new MegaAccountClient(new MegaAccountOptions { ClientId = "client-1" }, http, secrets, new FakeMegaBrowser());
+
+                var user = client.GetUserInfoAsync(CancellationToken.None).GetAwaiter().GetResult();
+                Check.Equal("u1", user.Subject, "保留旧用户会话读取信息");
+                Check.True(http.Requests[0].Url.StartsWith("https://api.mobilecore.win/api/v2/oauth/userinfo", StringComparison.Ordinal), "迁移后请求正式 userinfo");
+                var persisted = JObject.Parse(secrets.Get(MegaAccountClient.TokenKey));
+                Check.Equal("https://api.mobilecore.win", persisted["BaseUrl"].ToString(), "已保存令牌 BaseUrl 已更新");
+            });
         }
     }
 }

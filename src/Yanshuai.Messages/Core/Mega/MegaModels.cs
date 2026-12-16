@@ -9,15 +9,17 @@ namespace Yanshuai.Messages.Core
     public sealed class MegaSettings
     {
         [JsonProperty("enabled")] public bool Enabled { get; set; }
-        [JsonProperty("baseUrl")] public string BaseUrl { get; set; } = "";
+        [JsonProperty("baseUrl")] public string BaseUrl { get; set; } = MegaAccountOptions.ProductionBaseUrl;
         [JsonProperty("clientId")] public string ClientId { get; set; } = "";
     }
 
     public sealed class MegaAccountOptions
     {
+        public const string ProductionBaseUrl = "https://api.mobilecore.win";
+        public const string LegacyTestBaseUrl = "https://103.236.91.136:6680";
         public const string DefaultRedirectUri = "megamessages://oauth/callback";
 
-        public string BaseUrl { get; set; } = "";
+        public string BaseUrl { get; set; } = ProductionBaseUrl;
         public string ClientId { get; set; } = "";
         public string RedirectUri { get; set; } = DefaultRedirectUri;
 
@@ -26,8 +28,26 @@ namespace Yanshuai.Messages.Core
         public string RevokeEndpoint { get { return Endpoint("revoke"); } }
         public string UserInfoEndpoint { get { return Endpoint("userinfo"); } }
 
+        public static bool IsLegacyBaseUrl(string address)
+        {
+            var trimmed = (address ?? string.Empty).Trim().TrimEnd('/');
+            Uri uri;
+            if (string.IsNullOrEmpty(trimmed) || !Uri.TryCreate(trimmed, UriKind.Absolute, out uri))
+                return false;
+            return string.Equals(uri.Host, "103.236.91.136", StringComparison.OrdinalIgnoreCase) && uri.Port == 6680;
+        }
+
+        public static string NormalizeBaseUrl(string address)
+        {
+            var trimmed = (address ?? string.Empty).Trim().TrimEnd('/');
+            if (string.IsNullOrEmpty(trimmed) || IsLegacyBaseUrl(trimmed))
+                return ProductionBaseUrl;
+            return trimmed;
+        }
+
         public void Validate()
         {
+            BaseUrl = NormalizeBaseUrl(BaseUrl);
             Uri uri;
             if (!Uri.TryCreate(BaseUrl, UriKind.Absolute, out uri) || string.IsNullOrEmpty(uri.Host) ||
                 uri.UserInfo.Length != 0 || uri.Query.Length != 0 || uri.Fragment.Length != 0 ||

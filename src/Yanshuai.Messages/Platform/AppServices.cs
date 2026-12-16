@@ -133,7 +133,7 @@ namespace Yanshuai.Messages.Platform
         {
             var settings = Workspace.Settings.Mega ?? new MegaSettings();
             return new MegaAccountClient(
-                new MegaAccountOptions { BaseUrl = settings.BaseUrl, ClientId = settings.ClientId },
+                new MegaAccountOptions { BaseUrl = MegaAccountOptions.NormalizeBaseUrl(settings.BaseUrl), ClientId = settings.ClientId },
                 Http,
                 Secrets,
                 new UwpMegaBrowserLauncher());
